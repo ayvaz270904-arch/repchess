@@ -1034,6 +1034,19 @@ html.app-light .home-hero {
   margin-top: 5px;
   padding-left: 2px;
 }
+.feedback-setting {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+}
+.feedback-setting input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--rc-red);
+}
 .field-hint a {
   color: var(--rc-red);
   text-decoration: underline;

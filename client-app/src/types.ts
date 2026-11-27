@@ -156,6 +156,7 @@ export interface Cabinet {
   profile?: Profile
   email?: string
   emailPending?: boolean
+  lessonFeedbackEnabled?: boolean
   // Номер, по которому кабинет ищет оплаты, и номер из заявки на его смену,
   // ждущей подтверждения администратора (см. claimPhone в bot.gs). Оба — уже
   // в человеческом виде «+7 999 123-45-67».

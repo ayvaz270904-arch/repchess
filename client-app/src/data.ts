@@ -19,6 +19,7 @@ export class ApiError extends Error {
 
 export type ActionResult = { ok: true } | { ok: false; error?: string; need?: string }
 export type SaveResult = { ok: true; emailPending?: boolean; promoGranted?: boolean } | { ok: false; error?: string }
+type LessonFeedbackResult = { ok: true; lessonFeedbackEnabled: boolean } | { ok: false; error?: string }
 export type CertResult = { ok: true; label?: string } | { ok: false; error?: string }
 export type ClaimResult = { ok: true; pending?: boolean; phone?: string } | { ok: false; error?: string }
 
@@ -144,7 +145,10 @@ export async function fetchCabinet(): Promise<Cabinet> {
     // ?empty=1 — кабинет нового клиента: ноль на балансе, истории и записей нет.
     // Ровно это состояние нарисовано на макете дизайнера, иначе его не увидеть.
     const q = new URLSearchParams(window.location.search)
-    c = q.has('empty') ? MOCK_CABINET_EMPTY : MOCK_CABINET
+    c = {
+      ...(q.has('empty') ? MOCK_CABINET_EMPTY : MOCK_CABINET),
+      lessonFeedbackEnabled: getCachedCabinet()?.lessonFeedbackEnabled ?? true,
+    }
     // ?fserror=1 — база не ответила боту (кэш есть: показываем его); ?fserror=2 — и кэша нет
     if (q.has('fserror')) {
       if (q.get('fserror') === '2') clearCachedCabinet()
@@ -293,6 +297,18 @@ export async function saveProfile(p: Profile): Promise<SaveResult> {
     '&city=' + encodeURIComponent(p.city || '') +
     '&level=' + encodeURIComponent(p.level || '')
   return api(q)
+}
+
+export async function setLessonFeedback(enabled: boolean): Promise<LessonFeedbackResult> {
+  if (DEV) await delay(650)
+  const result: LessonFeedbackResult = DEV
+    ? { ok: true, lessonFeedbackEnabled: enabled }
+    : await api('action=setLessonFeedback&enabled=' + (enabled ? '1' : '0'))
+  if (!result.ok) return result
+  if (result.lessonFeedbackEnabled !== enabled) return { ok: false, error: 'server' }
+  const cached = getCachedCabinet()
+  if (cached) saveCabinetCache({ ...cached, lessonFeedbackEnabled: enabled })
+  return result
 }
 
 // Заявка на смену «номера покупок»: сам номер ничего не меняет до подтверждения

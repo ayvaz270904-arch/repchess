@@ -165,6 +165,12 @@ export default function App({
     }
   }, [])
 
+  function updateLessonFeedback(lessonFeedbackEnabled: boolean) {
+    setState((prev) => prev.status === 'ready'
+      ? { ...prev, data: { ...prev.data, lessonFeedbackEnabled } }
+      : prev)
+  }
+
   useEffect(() => {
     applyAppearance(appearance)
   }, [appearance])
@@ -256,7 +262,7 @@ export default function App({
         {tab === 'book' && <BookScreen data={data} onReload={reload} />}
         {tab === 'events' && <EventsScreen data={data} />}
         {tab === 'history' && <HistoryScreen data={data} />}
-        {tab === 'profile' && <ProfileScreen data={data} onSaved={reload} />}
+        {tab === 'profile' && <ProfileScreen data={data} onSaved={reload} onLessonFeedbackSaved={updateLessonFeedback} />}
       </div>
 
       <DTabbar tabs={TABS} icons={tabIcons} current={tab} onGo={go} />

@@ -51,6 +51,7 @@ export interface RawCabinet {
   } | null
   promoAvailable?: boolean
   emailPending?: boolean
+  lessonFeedbackEnabled?: boolean
   fsError?: boolean
   phone?: string
   phonePending?: string
@@ -148,6 +149,7 @@ export function adapt(raw: RawCabinet): Cabinet {
       : undefined,
     email: raw.email,
     emailPending: !!raw.emailPending,
+    lessonFeedbackEnabled: typeof raw.lessonFeedbackEnabled === 'boolean' ? raw.lessonFeedbackEnabled : undefined,
     phone: raw.phone || '',
     phonePending: raw.phonePending || '',
     refLink: raw.refLink,

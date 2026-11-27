@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { List, Section, Input, Button, Caption, SegmentedControl } from '@telegram-apps/telegram-ui'
 import type { Cabinet } from '../types'
 import { openUrl, haptic, selectionHaptic } from '../telegram/ui'
-import { saveProfile, claimPhone, userPhoto, safeAction } from '../data'
+import { saveProfile, claimPhone, userPhoto, safeAction, setLessonFeedback } from '../data'
 import { errText } from '../errors'
 import { POLICY_URL, OFFER_URL, HELPER_URL } from '../config'
 import mascot from '../assets/mascot-queen.png'
@@ -75,10 +75,12 @@ export function ProfileScreen({
   data,
   gate = false,
   onSaved,
+  onLessonFeedbackSaved,
 }: {
   data: Cabinet
   gate?: boolean
   onSaved?: () => void
+  onLessonFeedbackSaved?: (enabled: boolean) => void
 }) {
   const p = data.profile || {}
   const [fio, setFio] = useState(p.fio || '')
@@ -88,6 +90,18 @@ export function ProfileScreen({
   const [level, setLevel] = useState(p.level || '')
   const [gender, setGender] = useState<'' | 'м' | 'ж'>(p.gender || '')
   const [msg, setMsg] = useState('')
+  const [feedbackBusy, setFeedbackBusy] = useState(false)
+  const [feedbackError, setFeedbackError] = useState(false)
+
+  async function changeLessonFeedback(enabled: boolean) {
+    selectionHaptic()
+    setFeedbackBusy(true)
+    setFeedbackError(false)
+    const result = await safeAction(setLessonFeedback(enabled))
+    if (result.ok) onLessonFeedbackSaved?.(result.lessonFeedbackEnabled)
+    else setFeedbackError(true)
+    setFeedbackBusy(false)
+  }
   const [busy, setBusy] = useState(false)
 
   // «Номер покупок»: оплаты с сайта ищутся по телефону, а кабинет привязан к номеру
@@ -338,6 +352,31 @@ export function ProfileScreen({
             {phoneMsg && <div className="phone-msg">{phoneMsg}</div>}
           </div>
         </Section>
+      )}
+
+      {!gate && typeof data.lessonFeedbackEnabled === 'boolean' && (
+        <>
+          <div className="d-cap prof-cap">Уведомления</div>
+          <Section>
+            <div className="field">
+              <label className="feedback-setting">
+                <input
+                  type="checkbox"
+                  aria-describedby="lesson-feedback-hint"
+                  checked={!data.lessonFeedbackEnabled}
+                  disabled={feedbackBusy}
+                  onChange={(e) => changeLessonFeedback(!e.currentTarget.checked)}
+                />
+                <span>Не присылать опросы после занятий</span>
+              </label>
+              <div className="field-hint" id="lesson-feedback-hint">
+                Отключает просьбы оценить занятие и напоминания в Telegram.
+              </div>
+              {feedbackBusy && <div className="field-hint" role="status">Сохраняем…</div>}
+              {feedbackError && <div className="phone-msg" role="alert">Не удалось сохранить. Попробуйте ещё раз.</div>}
+            </div>
+          </Section>
+        </>
       )}
 
       <div className="screen-foot">
