@@ -16,6 +16,7 @@
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
 <!-- Слой данных: при переезде на свою базу подменяет firebase.firestore() на API (см. datalayer.js) -->
 <script src="datalayer.js?v=6"></script>
+<script src="lesson-balance.js?v=1"></script>
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; }
 :root {
@@ -572,7 +573,7 @@ async function loadUsedLessons(force) {
         if (d.status && d.status !== 'done') return;
         const email = (d.studentEmail||'').toLowerCase().trim();
         if (!email || !d._date) return;             // без почты некому, без даты в хронологию не поставить
-        raw.push([email, d._date, _lessonCat(d.type, d.format)]);   // тип — для гашения по типам
+        raw.push([email, d._date, RC_LESSON_BALANCE.lessonCategory(d.type, d.format)]);   // тип — для гашения по типам
       });
       _usedRaw = raw; _usedAt = Date.now(); _usedErr = false;
     } catch(e) {
@@ -591,41 +592,6 @@ async function loadUsedLessons(force) {
   });
 }
 
-// ── Гашение по типам пакетов (решение владельца 09.11.2026) ──
-// Занятие с датой от STRICT_CAT_FROM гасит только пакет СВОЕГО типа (индив./групп. × офлайн/онлайн):
-// групповой пакет больше не покрывает индивидуальные занятия и наоборот. Занятия до этой даты
-// считаются по-старому (любой пакет, действовавший на дату) — сегодняшние балансы не меняются.
-// Держать ОДИНАКОВО в trainer.html, index.html (CRM) и gas/bot.gs.
-const STRICT_CAT_FROM = '2026-11-09';
-const _STD_CATS = ['Индив. офлайн', 'Индив. онлайн', 'Групп. офлайн', 'Групп. онлайн'];
-function _lessonCat(type, format) {
-  if (format !== 'online' && format !== 'offline') return '';   // формат неизвестен — подойдёт любой пакет
-  return (type === 'group' ? 'Групп. ' : 'Индив. ') + (format === 'online' ? 'онлайн' : 'офлайн');
-}
-// Подходит ли пакет занятию (date — 'гггг-мм-дд', cat — из _lessonCat). Пакеты нестандартных
-// категорий («Гроссмейстер», «Другое») и занятия без формата — по-старому, к любому.
-function _packFits(p, date, cat) {
-  return !cat || date < STRICT_CAT_FROM || p.cat === cat || _STD_CATS.indexOf(p.cat) < 0;
-}
-function _isStrict(date, cat) { return !!cat && date >= STRICT_CAT_FROM; }
-// Долг — в плитки по типам, чтобы их сумма совпадала с итогом (сам итог считается как раньше:
-// остаток минус долг). Каждое неоплаченное занятие снимаем: с остатка своего типа; нет его —
-// для занятий до перехода с самого раннего живого пакета, где ещё есть занятия; нет и его —
-// минусом в своём типе. packs — отсортированы по дате покупки; cap уменьшаем (для «действуют до»).
-function _spreadDebt(byCat, packs, unpaid, now) {
-  const live = packs.filter(function(p){ return p.exp >= now; });
-  unpaid.forEach(function(u){
-    let c = (u.cat && byCat[u.cat] > 0) ? u.cat : '';
-    if (!c && !u.strict) {
-      for (let i = 0; i < live.length; i++) if (live[i].cap > 0 && byCat[live[i].cat] > 0) { c = live[i].cat; break; }
-      if (!c) for (const k in byCat) if (byCat[k] > 0) { c = k; break; }   // остаток из ручной правки
-    }
-    if (!c) c = u.cat || 'Другое';
-    byCat[c] = (byCat[c] || 0) - 1;
-    for (let i = 0; i < live.length; i++) if (live[i].cat === c && live[i].cap > 0) { live[i].cap--; break; }
-  });
-}
-
 function getBalance(key) {
   const s = students[key];
   if (!s) return null;
@@ -633,71 +599,32 @@ function getBalance(key) {
   // Ручная правка ПРИБАВЛЯЕТСЯ к оплатам с сайта (знак учитывается — своп); по категории не ниже нуля.
   const override = {};   // cat -> { delta, date }
   (s.overrides||[]).forEach(o => { override[o.cat] = { delta: (override[o.cat]?override[o.cat].delta:0) + o.lessons, date: o.date }; });
-  let purchased = 0, expiredPurchased = 0;
-  let nextExpiry = null;
-  const siteByCat = {}, siteAfter = {};
+  let purchased = 0;
+  const packs = [], siteByCat = {}, siteAfter = {};
   for (const p of s.payments) {
     const cnt = p.prod?.lessons || 1;
-    const expiryMonths = p.prod?.months ?? (cnt >= 10 ? 6 : cnt >= 4 ? 3 : 1);
-    let expiry = null;
-    if (p.date) { expiry = new Date(p.date); expiry.setMonth(expiry.getMonth() + expiryMonths); }
-    const isExpired = expiry && expiry < now;
-    if (isExpired) {
-      expiredPurchased += cnt;
-    } else {
-      purchased += cnt;
-      const cat = p.prod?.cat;
-      if (cat) {
-        siteByCat[cat] = (siteByCat[cat] || 0) + cnt;
-        if (override[cat] && override[cat].date && p.date && p.date > override[cat].date) siteAfter[cat] = (siteAfter[cat] || 0) + cnt;
-      }
-      if (expiry && (!nextExpiry || expiry < nextExpiry)) nextExpiry = expiry;
-    }
-  }
-  for (const c in override) {   // кламп ≥0; минус применяем только к покупкам ДО даты правки (date-scoping)
-    const sa = siteAfter[c] || 0;
-    const sb = (siteByCat[c] || 0) - sa;
-    purchased += (Math.max(0, sb + override[c].delta) + sa) - (siteByCat[c] || 0);
-  }
-  // ── МОДЕЛЬ C (единое правило с тренеркой, ботом и кабинетом): занятие гасит пакет,
-  // действовавший НА ЕГО ДАТУ; иначе — оплаченный остаток истёкшего; и только потом долг. ──
-  const dates = (usedLessonsMap[s.email.toLowerCase()] || []).slice().sort();
-  const used = dates.length;
-  const packs = s.payments.filter(p => p.date).map(p => {
-    const cnt = p.prod?.lessons || 1;
+    const cat = p.prod?.cat || '';
     const months = p.prod?.months ?? (cnt >= 10 ? 6 : cnt >= 4 ? 3 : 1);
-    const exp = new Date(p.date); exp.setMonth(exp.getMonth() + months);
-    // границы — календарные дни: занятие вечером в день покупки оплачено этой покупкой
-    const d0 = new Date(p.date); d0.setHours(0, 0, 0, 0); exp.setHours(23, 59, 59, 999);
-    return { d: d0, exp, n: cnt, cat: p.prod?.cat || '', cap: cnt };
-  }).sort((a,b) => a.d - b.d);
-  const unpaidList = [];
-  dates.forEach(entry => {
-    const [ds, lc = ''] = String(entry).split('|');
-    const ld = new Date(ds + 'T12:00:00');
-    for (let i=0;i<packs.length;i++)                       // с 09.11 — только пакет своего типа
-      if (_packFits(packs[i], ds, lc) && packs[i].cap>0 && packs[i].d<=ld && ld<=packs[i].exp) { packs[i].cap--; return; }
-    for (let j=0;j<packs.length;j++)
-      if (_packFits(packs[j], ds, lc) && packs[j].cap>0 && packs[j].d<=ld) { packs[j].cap--; return; }
-    unpaidList.push({ cat: lc, strict: _isStrict(ds, lc) });
-  });
-  const unpaid = unpaidList.length;
-  const remByCat = {};
-  packs.forEach(p => { if (p.exp >= now) remByCat[p.cat] = (remByCat[p.cat]||0) + p.cap; });
-  for (const c in override) {           // минус не съедает покупки, сделанные после правки
-    let before = 0, after = 0;
-    packs.forEach(p => { if (p.exp < now || p.cat !== c) return;
-      if (override[c].date && p.d > override[c].date) after += p.cap; else before += p.cap; });
-    remByCat[c] = Math.max(0, before + override[c].delta) + after;
+    let exp = null;
+    if (p.date) {
+      exp = new Date(p.date);
+      exp.setMonth(exp.getMonth() + months);
+      packs.push({ d: p.date, exp, n: cnt, cat });
+    }
+    if (exp && exp < now) continue;
+    purchased += cnt;
+    if (!cat) continue;
+    siteByCat[cat] = (siteByCat[cat] || 0) + cnt;
+    if (override[cat]?.date && p.date && p.date > override[cat].date) siteAfter[cat] = (siteAfter[cat] || 0) + cnt;
   }
-  let remaining = 0; for (const c in remByCat) remaining += remByCat[c];
-  remaining -= unpaid;
-  _spreadDebt(remByCat, packs, unpaidList, now);   // как в тренерке: долг и в разбивке по типам, «действуют до» по живым
-  if (s.sharedEmail) remaining = Math.max(0, remaining);   // почта общая → долг недостоверен
-  // Срок — ближайший пакет, где ОСТАЛИСЬ занятия (а не самая ранняя покупка, уже израсходованная)
-  nextExpiry = null;
-  packs.forEach(p => { if (p.cap > 0 && p.exp >= now && (!nextExpiry || p.exp < nextExpiry)) nextExpiry = p.exp; });
-  return { purchased, used, remaining: Math.max(0, remaining), remainingRaw: remaining, nextExpiry };
+  for (const c in override) {
+    const after = siteAfter[c] || 0;
+    const before = siteByCat[c] || 0;
+    purchased += Math.max(0, before - after + override[c].delta) + after - before;
+  }
+  const lessons = RC_LESSON_BALANCE.fromEntries(usedLessonsMap[s.email.toLowerCase()] || []);
+  const { remaining, nextExpiry } = RC_LESSON_BALANCE.calculate({ packs, lessons, override, now, sharedEmail: s.sharedEmail });
+  return { purchased, used: lessons.length, remaining: Math.max(0, remaining), remainingRaw: remaining, nextExpiry };
 }
 
 function balanceBadge(email) {

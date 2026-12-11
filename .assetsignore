@@ -20,3 +20,6 @@ client-app
 # API (Cloudflare Worker repchess-api) и схема базы — отдельный проект, на сайте не публикуем
 api
 db
+
+# Локальная подготовка Apps Script
+scripts

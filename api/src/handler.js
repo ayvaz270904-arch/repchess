@@ -8,6 +8,7 @@
 //   *    /fs/documents…                 — вход в формате Firestore REST для бота и прокси
 //                                         (fsrest.js), только по служебному ключу
 //   *    /v1/payments…                  — оплаты, копия листа Table 2 (payments.js)
+//   POST /v1/cabinet/snapshot           — чтение данных кабинета ботом
 //   POST /v1/events/…                  — события бота и кабинета: журнал, сводка (events.js)
 //   GET  /go/<метка>                   — переход по ссылке-источнику в бота (links.js, без входа)
 //   POST /v1/links/…                   — ссылки-источники: список со статистикой, создание, архив
@@ -19,6 +20,7 @@ import { identify, AuthError } from './auth.js'
 import { getDoc, queryDocs, commit, ApiError, qualify, table } from './store.js'
 import { handleFs, FsError } from './fsrest.js'
 import { paymentsSync, paymentsCsv, paymentsRows, paymentsMeta } from './payments.js'
+import { cabinetSnapshot } from './cabinet.js'
 import { eventsAdd, eventsPerson, eventsDaily } from './events.js'
 import { goRedirect, linksList, linksCreate, linksArchive, linksDelete } from './links.js'
 import { certsDelete } from './certs.js'
@@ -226,12 +228,15 @@ export async function handle(request, env, deps) {
     if (url.pathname === '/v1/certs/delete') return await linksRoute(request, env, deps, url)
     if (url.pathname.startsWith('/v1/mail/')) return await mailRoute(request, env, deps, url)
     if (request.method === 'GET' && url.pathname.startsWith('/go/')) return await goRedirect(request, env, deps, url.pathname.slice(4))
-    if (request.method !== 'POST' || !['/v1/get', '/v1/query', '/v1/commit'].includes(url.pathname)) {
+    if (request.method !== 'POST' || !['/v1/get', '/v1/query', '/v1/commit', '/v1/cabinet/snapshot'].includes(url.pathname)) {
       return json({ error: { code: 'not-found', message: 'нет такого адреса' } }, 404, request, env)
     }
 
     const who = await identify(request, env, deps)
     if (!who) throw new AuthError('нужен вход')
+    if (url.pathname === '/v1/cabinet/snapshot' && !who.isService) {
+      throw new ApiError('permission-denied', 'данные кабинета — только для бота')
+    }
 
     const text = await request.text()
     if (text.length > MAX_BODY) throw new ApiError('invalid-argument', 'слишком большой запрос')
@@ -239,6 +244,7 @@ export async function handle(request, env, deps) {
     try { body = JSON.parse(text || '{}') } catch { throw new ApiError('invalid-argument', 'тело — не JSON') }
 
     return await deps.withClient(async client => {
+      if (url.pathname === '/v1/cabinet/snapshot') return json(await cabinetSnapshot(client, body), 200, request, env)
       const auth = await authOf(client, who)
       if (url.pathname === '/v1/get') return json({ doc: await getDoc(client, auth, body.coll, body.id) }, 200, request, env)
       if (url.pathname === '/v1/query') return json({ docs: await queryDocs(client, auth, body.coll, body) }, 200, request, env)

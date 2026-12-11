@@ -429,6 +429,53 @@ async function main() {
     eq(snap.docs.map(d => d.id), ['REP-AAAA-11', 'REP-BBBB-22'])
   })
 
+  const cabinetPath = '/v1/cabinet/snapshot'
+  const cabinetBody = {
+    email: 'cabinet@example.test', phone: '9000000001', today: '2026-11-13',
+    emails: ['cabinet@example.test'], includePayments: false, includeGroups: true, includeTrainers: true,
+  }
+  await t('индексируемые запросы сохраняют точный регистр, пробелы и тип', async () => {
+    const ins = (id, doc) => client.query(`INSERT INTO ${SCHEMA}.lessons (id, doc) VALUES ($1, $2)`, [id, doc])
+    await ins('cab1', { studentEmail: cabinetBody.email, groupLessonId: 'G2', studentName: 'Ученик' })
+    await ins('cab2', { studentEmail: ' Cabinet@example.test ', groupLessonId: 'g2' })
+    await ins('cab3', { studentEmail: 5, groupLessonId: 5 })
+    await ins('cab4', { studentEmail: 'alias@example.test', groupLessonId: '5' })
+    const by = (f, op, v) => call('/v1/query', q('lessons', { where: [[f, op, v]] }), 'admin')
+    eq(ids(await by('studentEmail', '==', cabinetBody.email)), ['cab1'])
+    eq(ids(await by('studentEmail', 'in', [cabinetBody.email, ' Cabinet@example.test '])), ['cab1', 'cab2'])
+    eq(ids(await by('groupLessonId', '==', 'G2')), ['cab1'])
+    eq(ids(await by('groupLessonId', 'in', ['5', 'g2'])), ['cab2', 'cab4'])
+    eq(ids(await by('groupLessonId', 'in', [5, '5'])), ['cab3', 'cab4'])
+  })
+  await t('снимок кабинета: служебный ключ, точная почта, только нужные поля', async () => {
+    eq((await call(cabinetPath, cabinetBody)).status, 401)
+    eq((await call(cabinetPath, cabinetBody, 'admin')).status, 403)
+    const r = await call(cabinetPath, cabinetBody, 'service')
+    eq(r.status, 200)
+    eq(r.body.lessons.map(idOf), ['cab1'])
+    eq(r.body.groups.map(idOf), ['G2'])
+    eq('studentName' in r.body.lessons[0].document.fields, false)
+    eq(r.body.trainers.some(t => 'email' in t.document.fields), false)
+    const guest = await call(cabinetPath, { ...cabinetBody, email: '' }, 'service')
+    eq([guest.body.lessons, guest.body.trainers], [[], []])
+  })
+  await t('снимок кабинета: свежие оплаты, дополнительные почты и откат при старой копии', async () => {
+    await client.query(`INSERT INTO ${SCHEMA}.payments_meta
+      (id, columns, header, rows, digest, read_at, synced_at, checked_at, source)
+      VALUES (1, '["Phone","Email"]', '', 2, '', now(), now(), now(), 'test')`)
+    for (const [i, email] of [cabinetBody.email, 'alias@example.test'].entries()) {
+      await client.query(`INSERT INTO ${SCHEMA}.payments (row_num, cells, line, email, phone10)
+        VALUES ($1, $2, '', $3, $4)`, [i + 2, JSON.stringify([cabinetBody.phone, email]), email, cabinetBody.phone])
+    }
+    const body = { ...cabinetBody, emails: [], includePayments: true, includeGroups: false, includeTrainers: false }
+    const r = await call(cabinetPath, body, 'service')
+    eq(r.status, 200)
+    eq(r.body.lessons.map(idOf), ['cab1', 'cab4'])
+    eq([r.body.payments.rows.length, r.body.groups.length, r.body.trainers.length], [2, 0, 0])
+    await client.query(`UPDATE ${SCHEMA}.payments_meta SET checked_at = now() - interval '1 hour'`)
+    eq((await call(cabinetPath, body, 'service')).status, 503)
+  })
+
   await client.query(`DROP SCHEMA IF EXISTS ${SCHEMA} CASCADE`)
   await client.end()
   console.log(`\nИтог: ${passed} прошло, ${failed.length} не прошло`)

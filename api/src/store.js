@@ -78,9 +78,20 @@ export async function getDoc(client, auth, coll, id) {
   return data ? { id, data, updateTime: r.rows[0].ut } : null
 }
 
-// select — необязательный список полей верхнего уровня: в ответе остаются только они.
-// Так тренерка берёт для подсчёта остатков 5 полей занятия вместо всего документа
-// (651 занятие: ~0,5 МБ → ~0,1 МБ). Права проверяются по полному документу, как без select.
+const LESSON_INDEX_FIELDS = {
+  studentEmail: 'student_email',
+  groupLessonId: 'group_lesson_id',
+  trainerId: 'trainer_id',
+}
+
+// Индекс по нормализованной почте отбирает кандидатов. Точное сравнение
+// с JSON ниже сохраняет поведение Firestore при другом регистре и пробелах.
+export function lessonEmailFilter(parameter) {
+  return `student_email = ANY(ARRAY(SELECT lower(btrim(email)) FROM unnest(${parameter}::text[]) AS q(email)))`
+}
+
+// select оставляет в ответе только перечисленные поля верхнего уровня.
+// Права проверяются по полному документу, как без select.
 export async function queryDocs(client, auth, coll, { where = [], orderBy = [], limit, select } = {}) {
   const t = table(coll)
   if (!Array.isArray(where) || !Array.isArray(orderBy)) throw new ApiError('invalid-argument', 'where/orderBy — массивы')
@@ -108,6 +119,11 @@ export async function queryDocs(client, auth, coll, { where = [], orderBy = [], 
       else if (typeof v === 'number') conds.push(`jsonb_typeof(${fld}) = 'number' AND (doc->>'${f}')::numeric ${op} ${p(v)}`)
       else throw new ApiError('invalid-argument', 'сравнение только со строкой или числом')
     } else throw new ApiError('invalid-argument', `оператор ${op} не поддерживается`)
+    if (coll !== 'lessons' || !Object.hasOwn(LESSON_INDEX_FIELDS, f)) continue
+    const strings = op === '==' ? [v] : op === 'in' ? v : []
+    if (!strings.length || !strings.every(x => typeof x === 'string')) continue
+    const param = p(strings)
+    conds.push(f === 'studentEmail' ? lessonEmailFilter(param) : `${LESSON_INDEX_FIELDS[f]} = ANY(${param}::text[])`)
   }
   const order = []
   // Как Firestore: без явной сортировки запрос с неравенством отдаётся по этому полю,
