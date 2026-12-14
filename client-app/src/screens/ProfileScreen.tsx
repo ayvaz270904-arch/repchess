@@ -1,8 +1,8 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { List, Section, Input, Button, Caption, SegmentedControl } from '@telegram-apps/telegram-ui'
 import type { Cabinet } from '../types'
 import { openUrl, haptic, selectionHaptic } from '../telegram/ui'
-import { saveProfile, claimPhone, userPhoto, safeAction, setLessonFeedback } from '../data'
+import { subscriptions, type Channel, saveProfile, claimPhone, userPhoto, safeAction, setLessonFeedback } from '../data'
 import { errText } from '../errors'
 import { POLICY_URL, OFFER_URL, HELPER_URL } from '../config'
 import mascot from '../assets/mascot-queen.png'
@@ -358,6 +358,7 @@ export function ProfileScreen({
         <>
           <div className="d-cap prof-cap">Уведомления</div>
           <Section>
+            <SubscriptionFields />
             <div className="field">
               <label className="feedback-setting">
                 <input
@@ -397,4 +398,38 @@ export function ProfileScreen({
       </div>
     </List>
   )
+}
+
+function SubscriptionFields() {
+  const [values, setValues] = useState<Record<Channel, boolean>>()
+  const [busy, setBusy] = useState(true)
+  const [error, setError] = useState(false)
+  const [retry, setRetry] = useState(0)
+  useEffect(() => {
+    let current = true
+    setBusy(true)
+    setError(false)
+    subscriptions().then(v => { if (current) setValues(v) })
+      .catch(() => { if (current) setError(true) })
+      .finally(() => { if (current) setBusy(false) })
+    return () => { current = false }
+  }, [retry])
+  async function change(channel: Channel, enabled: boolean) {
+    if (busy) return
+    setBusy(true)
+    setError(false)
+    try { setValues(await subscriptions(channel, enabled)) }
+    catch { setValues(undefined); setError(true) }
+    finally { setBusy(false) }
+  }
+  return <div className="field">
+    {values && (['mail', 'week'] as const).map(key =>
+      <label className="feedback-setting" key={key}>
+        <input type="checkbox" checked={!values[key]} disabled={busy}
+          onChange={e => change(key, !e.currentTarget.checked)} />
+        <span>{key === 'mail' ? 'Не присылать новости и предложения' : 'Не присылать афишу недели'}</span>
+      </label>)}
+    {busy && <div role="status" className="field-hint">{values ? 'Сохраняем…' : 'Загружаем подписки…'}</div>}
+    {error && <div className="phone-msg" role="alert">Не удалось проверить подписки. <button type="button" onClick={() => setRetry(n => n + 1)}>Повторить</button></div>}
+  </div>
 }

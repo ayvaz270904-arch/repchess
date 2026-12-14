@@ -460,3 +460,18 @@ export async function confirmDialog(message: string): Promise<boolean> {
     return true
   }
 }
+export type Channel = 'mail' | 'week'
+type Preferences = Record<Channel, boolean>
+let demoPreferences: Preferences = { mail: true, week: true }
+export async function subscriptions(channel?: Channel, enabled?: boolean): Promise<Preferences> {
+  if (DEV) {
+    if (channel && typeof enabled === 'boolean') demoPreferences = { ...demoPreferences, [channel]: enabled }
+    return demoPreferences
+  }
+  const action = 'subscriptions'
+  const result = await api<Preferences & { ok: boolean }>('action=' + action +
+    (channel ? '&channel=' + channel + '&enabled=' + (enabled ? '1' : '0') : ''))
+  if (!result.ok || typeof result.mail !== 'boolean' || typeof result.week !== 'boolean'
+      || (channel && result[channel] !== enabled)) throw new Error('subscriptions')
+  return { mail: result.mail, week: result.week }
+}
