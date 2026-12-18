@@ -31,7 +31,36 @@ function rawInitData(): string {
   }
 }
 
+const POSTGRES_CABINET = 'https://ayv.chessupgrade.ru/v1/telegram/cabinet/'
+let postgresDeniedFor = ''
+
+async function readPostgres<T>(route: string, initData: string): Promise<T | undefined> {
+  if (!initData || postgresDeniedFor === initData) return
+  try {
+    const response = await fetch(POSTGRES_CABINET + route, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
+      credentials: 'omit',
+      redirect: 'error',
+      signal: AbortSignal.timeout(1800),
+      body: JSON.stringify({ initData }),
+    })
+    if (response.status === 401) postgresDeniedFor = initData
+    if (!response.ok) return
+    const data = await response.json()
+    if (data?.ok === true) return data as T
+  } catch {
+    // Если сервер недоступен, сохраняем прежний путь чтения.
+  }
+}
+
 async function api<T = unknown>(params: string): Promise<T> {
+  const route = params === '' ? 'cabinet' : params === 'action=indivSlots' ? 'indivSlots' : ''
+  if (route) {
+    const result = await readPostgres<T>(route, rawInitData())
+    if (result !== undefined) return result
+  }
   const url = BACKEND + '?' + params + '&initData=' + encodeURIComponent(rawInitData()) + '&t=' + Date.now()
   const act = (/(?:^|&)action=([^&]*)/.exec(params) || [])[1] || 'load'
   let res: Response
