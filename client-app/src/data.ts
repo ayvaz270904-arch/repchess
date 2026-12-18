@@ -34,6 +34,8 @@ function rawInitData(): string {
 const POSTGRES_CABINET = 'https://ayv.chessupgrade.ru/v1/telegram/cabinet/'
 let postgresDeniedFor = ''
 let postgresBookingFor = ''
+let postgresProfileFor = ''
+const nativeProfileRoutes = new Set(['saveProfile', 'redeemCert'])
 const bookingRoutes = new Set(['bookIndiv', 'cancelIndiv', 'joinGroup', 'leaveGroup'])
 
 
@@ -53,7 +55,10 @@ async function readPostgres<T>(route: string, initData: string): Promise<T | und
     if (!response.ok) return
     const data = await response.json()
     if (data?.ok === true) {
-      if (route === 'cabinet') postgresBookingFor = response.headers.get('x-repchess-booking') === 'owner' ? initData : ''
+      if (route === 'cabinet') {
+        postgresBookingFor = response.headers.get('x-repchess-booking') === 'owner' ? initData : ''
+        postgresProfileFor = response.headers.get('x-repchess-profile') === 'native' ? initData : ''
+      }
       return data as T
     }
   } catch {
@@ -65,9 +70,11 @@ async function api<T = unknown>(params: string): Promise<T> {
   const fields = new URLSearchParams(params)
   const action = fields.get('action') || ''
   const initData = rawInitData()
-  if (initData && postgresBookingFor === initData && bookingRoutes.has(action)) {
+  const managedBooking = initData && postgresBookingFor === initData && bookingRoutes.has(action)
+  const managedProfile = initData && postgresProfileFor === initData && nativeProfileRoutes.has(action)
+  if (managedBooking || managedProfile) {
     fields.delete('action')
-    const body = JSON.stringify({ ...Object.fromEntries(fields), initData, requestId: crypto.randomUUID() })
+    const body = JSON.stringify({ ...Object.fromEntries(fields), initData, ...(managedBooking ? { requestId: crypto.randomUUID() } : {}) })
     const send = async () => {
       const response = await fetch(POSTGRES_CABINET + action, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
