@@ -56,7 +56,7 @@ async function readPostgres<T>(route: string, initData: string): Promise<T | und
     const data = await response.json()
     if (data?.ok === true) {
       if (route === 'cabinet') {
-        postgresBookingFor = response.headers.get('x-repchess-booking') === 'owner' ? initData : ''
+        postgresBookingFor = ['owner', 'native'].includes(response.headers.get('x-repchess-booking') || '') ? initData : ''
         postgresProfileFor = response.headers.get('x-repchess-profile') === 'native' ? initData : ''
       }
       return data as T

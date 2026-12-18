@@ -1,6 +1,6 @@
 // Версия сборки кабинета — уходит с каждым событием (?action=track&v=…), чтобы в «Пульсе
 // кабинета» падение раздела можно было связать с выкладкой. Менять при каждой заметной правке.
-export const APP_BUILD = '12.18-postgres-profile'
+export const APP_BUILD = '12.18-postgres-purchase'
 
 // Бэкенд — тот же GAS веб-апп, что и у старого client.html.
 export const BACKEND =
