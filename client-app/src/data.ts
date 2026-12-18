@@ -33,6 +33,9 @@ function rawInitData(): string {
 
 const POSTGRES_CABINET = 'https://ayv.chessupgrade.ru/v1/telegram/cabinet/'
 let postgresDeniedFor = ''
+let postgresBookingFor = ''
+const bookingRoutes = new Set(['bookIndiv', 'cancelIndiv', 'joinGroup', 'leaveGroup'])
+
 
 async function readPostgres<T>(route: string, initData: string): Promise<T | undefined> {
   if (!initData || postgresDeniedFor === initData) return
@@ -49,13 +52,38 @@ async function readPostgres<T>(route: string, initData: string): Promise<T | und
     if (response.status === 401) postgresDeniedFor = initData
     if (!response.ok) return
     const data = await response.json()
-    if (data?.ok === true) return data as T
+    if (data?.ok === true) {
+      if (route === 'cabinet') postgresBookingFor = response.headers.get('x-repchess-booking') === 'owner' ? initData : ''
+      return data as T
+    }
   } catch {
     // Если сервер недоступен, сохраняем прежний путь чтения.
   }
 }
 
 async function api<T = unknown>(params: string): Promise<T> {
+  const fields = new URLSearchParams(params)
+  const action = fields.get('action') || ''
+  const initData = rawInitData()
+  if (initData && postgresBookingFor === initData && bookingRoutes.has(action)) {
+    fields.delete('action')
+    const body = JSON.stringify({ ...Object.fromEntries(fields), initData, requestId: crypto.randomUUID() })
+    const send = async () => {
+      const response = await fetch(POSTGRES_CABINET + action, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        cache: 'no-store', credentials: 'omit', redirect: 'error',
+        signal: AbortSignal.timeout(15000), body,
+      })
+      if (response.status >= 500) throw new ApiError('server')
+      return await response.json() as T
+    }
+    try {
+      return await send().catch(send)
+    } catch {
+      throw new ApiError('server')
+    }
+  }
+
   const route = params === '' ? 'cabinet' : params === 'action=indivSlots' ? 'indivSlots' : ''
   if (route) {
     const result = await readPostgres<T>(route, rawInitData())
