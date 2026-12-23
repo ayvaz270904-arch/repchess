@@ -70,6 +70,35 @@ async function api<T = unknown>(params: string): Promise<T> {
   const fields = new URLSearchParams(params)
   const action = fields.get('action') || ''
   const initData = rawInitData()
+  if (initData && (action === 'subscriptions' || action === 'setLessonFeedback')) {
+    const values = Object.fromEntries(fields)
+    delete values.action
+    if (action === 'subscriptions') values.scope = 'subscriptions'
+    let response: Response
+    try {
+      response = await fetch(POSTGRES_CABINET + 'setLessonFeedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        cache: 'no-store',
+        credentials: 'omit',
+        redirect: 'error',
+        signal: AbortSignal.timeout(15000),
+        body: JSON.stringify({ initData, ...values }),
+      })
+    } catch {
+      throw new ApiError('network')
+    }
+    if (!response.ok) throw new ApiError(response.status === 401 ? 'auth' : 'server')
+    let result
+    try {
+      result = await response.json()
+    } catch {
+      throw new ApiError('server')
+    }
+    // Два кабинета с общим номером продолжают сохранять настройки по прежнему маршруту.
+    if (result?.ok !== false || result.error !== 'not_linked') return result as T
+  }
+
   const managedBooking = initData && postgresBookingFor === initData && bookingRoutes.has(action)
   const managedProfile = initData && postgresProfileFor === initData && nativeProfileRoutes.has(action)
   if (managedBooking || managedProfile) {
