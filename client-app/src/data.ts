@@ -451,6 +451,9 @@ export async function claimPhone(phone: string): Promise<ClaimResult> {
   }
   try {
     const result: ClaimResult = await response.json()
+    if (response.ok && result.ok === false && result.error === 'legacy_contact') {
+      return api('action=claimPhone&phone=' + encodeURIComponent(phone))
+    }
     if (!response.ok && result.ok !== false) return { ok: false, error: 'server' }
     return result
   } catch {
