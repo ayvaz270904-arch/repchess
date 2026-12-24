@@ -39,8 +39,8 @@ const nativeProfileRoutes = new Set(['redeemCert'])
 const bookingRoutes = new Set(['bookIndiv', 'cancelIndiv', 'joinGroup', 'leaveGroup'])
 
 
-async function readPostgres<T>(route: string, initData: string): Promise<T | undefined> {
-  if (!initData || postgresDeniedFor === initData) return
+async function readPostgres<T>(route: string, initData: string, timeout: number): Promise<T | undefined> {
+  if (!initData || postgresDeniedFor === initData) throw new ApiError('auth')
   try {
     const response = await fetch(POSTGRES_CABINET + route, {
       method: 'POST',
@@ -48,12 +48,16 @@ async function readPostgres<T>(route: string, initData: string): Promise<T | und
       cache: 'no-store',
       credentials: 'omit',
       redirect: 'error',
-      signal: AbortSignal.timeout(1800),
+      signal: AbortSignal.timeout(timeout),
       body: JSON.stringify({ initData }),
     })
-    if (response.status === 401) postgresDeniedFor = initData
+    if (response.status === 401) {
+      postgresDeniedFor = initData
+      throw new ApiError('auth')
+    }
     if (!response.ok) return
     const data = await response.json()
+    if (data?.error === 'not_linked') throw new ApiError('not_linked')
     if (data?.ok === true) {
       if (route === 'cabinet') {
         postgresBookingFor = ['owner', 'native'].includes(response.headers.get('x-repchess-booking') || '') ? initData : ''
@@ -61,8 +65,8 @@ async function readPostgres<T>(route: string, initData: string): Promise<T | und
       }
       return data as T
     }
-  } catch {
-    // Если сервер недоступен, сохраняем прежний путь чтения.
+  } catch (error) {
+    if (error instanceof ApiError) throw error
   }
 }
 
@@ -143,8 +147,9 @@ async function api<T = unknown>(params: string): Promise<T> {
 
   const route = params === '' ? 'cabinet' : params === 'action=indivSlots' ? 'indivSlots' : ''
   if (route) {
-    const result = await readPostgres<T>(route, rawInitData())
+    const result = await readPostgres<T>(route, initData, 1800) ?? await readPostgres<T>(route, initData, 6500)
     if (result !== undefined) return result
+    throw new ApiError('server')
   }
   const url = BACKEND + '?' + params + '&initData=' + encodeURIComponent(rawInitData()) + '&t=' + Date.now()
   const act = (/(?:^|&)action=([^&]*)/.exec(params) || [])[1] || 'load'
@@ -469,21 +474,7 @@ export async function redeemCert(code: string): Promise<CertResult> {
   return api('action=redeemCert&code=' + encodeURIComponent(code))
 }
 
-// ── Трекинг — fire-and-forget, только в проде ──
-// События КОПЯТСЯ и уходят ПАЧКОЙ. Раньше каждое переключение вкладки было отдельным
-// запросом к боту: на отзывчивость это не влияло, но жгло квоту Apps Script.
-//
-// Пачка уходит в трёх случаях: накопилось TRACK_MAX_BUFFER событий; прошло
-// TRACK_FLUSH_MS от первого события в пачке; приложение свернули или закрыли.
-// Последнее — главное: Mini App закрывают быстро, поэтому запрос уходит с
-// keepalive, чтобы браузер не убил его вместе со страницей.
-//
-// Формат пачки (разбирает _trackEvent в bot.gs):
-//     событие,деталь,возраст_в_секундах | событие,деталь,возраст | …
-// Каждое поле кодируется отдельно. Разделители «,» и «|» выбраны потому, что
-// encodeURIComponent их экранирует, а «~» — НЕТ (значение вида «a~b» разорвало бы
-// строку; поймано тестом до выкатки). Возраст нужен, чтобы в таблице стояло время
-// самого события, а не время отправки пачки.
+// Пакеты событий отправляем на сервер при заполнении, по таймеру и при закрытии кабинета.
 type TrackedEvent = { ev: string; det: string; at: number }
 
 const TRACK_FLUSH_MS = 8000
@@ -499,34 +490,22 @@ function flushTrack(): void {
     clearTimeout(trackTimer)
     trackTimer = null
   }
-  if (!trackBuffer.length) return
-  const batch = trackBuffer.slice(0, TRACK_HARD_CAP)
-  trackBuffer = []
+  const initData = rawInitData()
+  if (!trackBuffer.length || !initData) return
+  const batch = trackBuffer.splice(0, TRACK_HARD_CAP)
+  const now = Date.now()
+  const items = batch.map((event) => [event.ev, event.det, Math.max(0, Math.round((now - event.at) / 1000))])
   try {
-    const now = Date.now()
-    const packed = batch
-      .map(
-        (e) =>
-          encodeURIComponent(e.ev) +
-          ',' +
-          encodeURIComponent(e.det) +
-          ',' +
-          Math.max(0, Math.round((now - e.at) / 1000)),
-      )
-      .join('|')
-    const u =
-      BACKEND +
-      '?action=track&events=' +
-      encodeURIComponent(packed) +
-      '&initData=' +
-      encodeURIComponent(rawInitData()) +
-      '&v=' +
-      encodeURIComponent(APP_BUILD) +
-      '&t=' +
-      now
-    fetch(u, { keepalive: true }).catch(() => {})
+    fetch(POSTGRES_CABINET + 'track', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initData, batch: crypto.randomUUID(), version: APP_BUILD, items }),
+      keepalive: true,
+      credentials: 'omit',
+      redirect: 'error',
+    }).catch(() => {})
   } catch {
-    /* noop */
+    /* Кабинет работает и при недоступной статистике. */
   }
 }
 
