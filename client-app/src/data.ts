@@ -35,7 +35,7 @@ const POSTGRES_CABINET = 'https://ayv.chessupgrade.ru/v1/telegram/cabinet/'
 let postgresDeniedFor = ''
 let postgresBookingFor = ''
 let postgresProfileFor = ''
-const nativeProfileRoutes = new Set(['saveProfile', 'redeemCert'])
+const nativeProfileRoutes = new Set(['redeemCert'])
 const bookingRoutes = new Set(['bookIndiv', 'cancelIndiv', 'joinGroup', 'leaveGroup'])
 
 
@@ -97,6 +97,27 @@ async function api<T = unknown>(params: string): Promise<T> {
     }
     // Два кабинета с общим номером продолжают сохранять настройки по прежнему маршруту.
     if (result?.ok !== false || result.error !== 'not_linked') return result as T
+  }
+
+  if (initData && action === 'saveProfile') {
+    const values = Object.fromEntries(fields)
+    delete values.action
+    try {
+      const response = await fetch(POSTGRES_CABINET + 'saveProfile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ initData, ...values }),
+        cache: 'no-store',
+        credentials: 'omit',
+        redirect: 'error',
+        signal: AbortSignal.timeout(15000),
+      })
+      const result = await response.json()
+      // Для двух исключённых кабинетов сохраняется прежний маршрут.
+      if (response.status !== 403 || result?.error !== 'not_linked') return result as T
+    } catch {
+      throw new ApiError('network')
+    }
   }
 
   const managedBooking = initData && postgresBookingFor === initData && bookingRoutes.has(action)
@@ -411,7 +432,30 @@ export async function claimPhone(phone: string): Promise<ClaimResult> {
     await delay(500)
     return { ok: true, pending: true, phone: phone }
   }
-  return api('action=claimPhone&phone=' + encodeURIComponent(phone))
+  const url = POSTGRES_CABINET + 'contactRequest'
+  const initData = rawInitData()
+  if (!initData) return { ok: false, error: 'auth' }
+  let response: Response
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initData, kind: 'phone', value: phone }),
+      cache: 'no-store',
+      credentials: 'omit',
+      redirect: 'error',
+      signal: AbortSignal.timeout(15000),
+    })
+  } catch {
+    return { ok: false, error: 'network' }
+  }
+  try {
+    const result: ClaimResult = await response.json()
+    if (!response.ok && result.ok !== false) return { ok: false, error: 'server' }
+    return result
+  } catch {
+    return { ok: false, error: 'server' }
+  }
 }
 
 export async function redeemCert(code: string): Promise<CertResult> {
