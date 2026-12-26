@@ -14,7 +14,7 @@
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
 <!-- Слой данных: при переезде на свою базу подменяет firebase.firestore() на API (см. datalayer.js) -->
-<script src="datalayer.js?v=6"></script>
+<script src="datalayer.js?v=crm-read-1"></script>
 <script src="lesson-balance.js?v=1"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
@@ -1859,7 +1859,6 @@ const FIREBASE_CONFIG = {
 };
 
 //  Google Sheet (для загрузки студентов и баланса)
-const _CSV = 'https://script.google.com/macros/s/AKfycbx7_UDm2N5BXftfgZbHa66gAs_ZnbT7ed-N9BuuGJowd3qcVztlrncg_bI_Hzsm_7_cAA/exec';
 
 // ── Локальная дата без UTC-сдвига ──
 function localDateStr(d) {
@@ -1947,7 +1946,7 @@ let currentUser = null;
 let currentTrainer = null;  // Firestore trainer doc
 // Метка сборки: видно в консоли и в «Админ → 📦 Версия», чтобы всегда понимать,
 // какой код реально загружен. Обновлять вместе с заметными правками тренерки.
-const APP_VERSION = '12.11-balance';
+const APP_VERSION = '26.12-server-crm-native';
 console.log('%c♟ Rep Chess тренерка · ' + APP_VERSION, 'color:#CF4B4E;font-weight:700;font-size:13px');
 try { document.getElementById('app-version-badge').textContent = APP_VERSION; } catch (e) {}
 
@@ -2352,8 +2351,8 @@ async function loadStudents(waitFor) {
 
   try {
     const idToken = await firebase.auth().currentUser.getIdToken();
-    // Копия листа оплат в своей базе (доли секунды); при сбое datalayer.js сам идёт в Apps Script
-    const txt = await RC_DATA.paymentsCsv(_CSV, idToken);
+    // Сервер использует копию оплат и при необходимости читает Google Таблицу напрямую.
+    const txt = await RC_DATA.paymentsCsv(idToken);
     if (waitFor) await waitFor;
     if (txt === 'Unauthorized' || txt === '' || txt.startsWith('Error:')) {
       console.warn('Student data fetch rejected:', txt);
@@ -3048,10 +3047,7 @@ async function loadNickMap(){
   if (currentTrainer?.role !== 'admin') return;
   try {
     const idToken = await firebase.auth().currentUser.getIdToken();
-    const res = await fetch(_CSV + '?action=insights&token=' + encodeURIComponent(idToken));
-    const txt = await res.text();
-    if (txt === 'Unauthorized' || txt.startsWith('Error:')) return;
-    const d = JSON.parse(txt);
+    const d = await RC_DATA.insights(idToken);
     _insData = d;   // переиспользуется карточкой «Лиды и профили»
     _buildNickMaps(d);
     const _pAdded = _addProfileOnlyStudents();   // анкета без покупок — тоже в базу
@@ -3462,7 +3458,7 @@ let _wsSlots = null, _wsSlotsAt = 0, _wsSlotsP = null;
 function _loadSchedSlots(force) {
   if (!force && _wsSlots && Date.now() - _wsSlotsAt < 600000) return Promise.resolve(_wsSlots);
   if (_wsSlotsP) return _wsSlotsP;
-  _wsSlotsP = fetch(ML_BOT_URL + '?action=schedSlots&t=' + Date.now())
+  _wsSlotsP = fetch('https://ayv.chessupgrade.ru/v1/schedule/slots', { cache: 'no-store' })
     .then(r => r.json())
     .then(j => { if (j && j.ok) { _wsSlots = j; _wsSlotsAt = Date.now(); } return _wsSlots; })
     .catch(() => _wsSlots)
@@ -5800,11 +5796,7 @@ function renderPulse() {
 // ══════════════════════════════════════════════
 //  РАССЫЛКИ (13.11.2026) — Ученики → Рассылки
 // ══════════════════════════════════════════════
-// Данные — своя база (api/src/mail.js): выборки считаются по «аудитории», которую бот раз в ~2 часа
-// пересчитывает тем же кодом остатков, что кабинет. Отправляет бот (токен только у него) — с 9 до 21
-// по Москве, порциями. После «Отправить сейчас» и «Тест себе» тренерка «пинает» бота (mailKick),
-// чтобы не ждать его пятиминутного триггера.
-const ML_BOT_URL = 'https://script.google.com/macros/s/AKfycbymBB1BkAnqLi_uLt9M1rVJ-rFGa0fK225hw-HvlhxgxsbVO4K5gka44FTFzYLss-tVZg/exec';
+// Аудиторию и очередь рассылок обслуживает сервер.
 const ML_CONDS = [
   ['phone', 'Номер телефона', [['any', 'Все'], ['linked', 'Поделились'], ['start', 'Только /start']]],
   ['purchase', 'Покупка', [['any', 'Неважно'], ['yes', 'Есть'], ['no', 'Нет']]],
@@ -5816,9 +5808,6 @@ const ML_FILTERS0 = { phone: 'any', purchase: 'any', paid: 'any', lessons: 'any'
 let _ml = { list: null, at: 0, loading: false, tab: 'once' };
 let _mlEd = null, _mlCnt = null, _mlCntTimer = null, _mlCntSeq = 0, _mlShowWho = false, _mlBusy = false;
 
-function _mlKick() {
-  try { fetch(ML_BOT_URL + '?action=mailKick&t=' + Date.now(), { mode: 'no-cors' }).catch(() => {}); } catch (e) {}
-}
 const _mlPeople = n => (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20)) ? 'человека' : 'человек';
 const _mlTo = n => (n % 10 === 1 && n % 100 !== 11) ? 'человеку' : 'людям';
 const _mlDT = iso => {
@@ -6105,7 +6094,6 @@ async function mlSubmit(asDraft) {
       : when === 'at' ? 'Запланировано на ' + _mlDT(m.sendAt)
       : when === 'rule' ? (m.status === 'on' ? 'Правило включено' : 'Правило сохранено')
       : 'Черновик сохранён', 'ok');
-    if (when === 'now' || when === 'rule') _mlKick();
     _closeModal('ml-modal');
     _ml.tab = m.kind;
     loadMail(true);
@@ -6133,7 +6121,6 @@ async function mlTest() {
       }
     }
     await RC_DATA.api('/v1/mail/test', { id: e.id });
-    _mlKick();
     toast('Тест отправлен вам в Telegram — придёт в течение минуты', 'ok');
     loadMail(true);
   } catch (err) {
@@ -6209,7 +6196,6 @@ async function mlRule(id, on) {
   try {
     await RC_DATA.api('/v1/mail/rule', { id, on });
     toast(on ? 'Правило включено' : 'Правило выключено', 'ok');
-    if (on) _mlKick();
     loadMail(true);
   } catch (e) { toast('Не получилось: ' + (e.message || e), 'err'); }
 }
@@ -6246,101 +6232,45 @@ function openStudentEdit() {
   if (svc) document.getElementById('se-email').select();
 }
 function _seErr(msg) { const e = document.getElementById('se-err'); e.textContent = msg; e.style.display = ''; }
-async function _seProxy(body) {
-  const token = await firebase.auth().currentUser.getIdToken();
-  // Content-Type не задаём (text/plain) — иначе браузер шлёт preflight, который GAS не умеет
-  const res = await fetch(_CSV, { method: 'POST', body: JSON.stringify(Object.assign({ action: 'editStudent', token }, body)) });
-  const txt = await res.text();
-  try { return JSON.parse(txt); } catch (e) { return { ok: false, error: (txt || 'пустой ответ').slice(0, 150) }; }
-}
-// Заменить почту в массиве (сравнение без регистра и пробелов, как assignedHas)
-function _seSwap(arr, from, to) {
-  if (!Array.isArray(arr)) return null;
-  let hit = false;
-  const out = arr.map(x => { if (_normEmail(x) === from) { hit = true; return to; } return x; });
-  return hit ? out : null;
-}
+let _seRequest = null;
 async function submitStudentEdit() {
   const s = _seStudent;
   if (!s) return;
   const oldEmail = _normEmail(s.email);
   const email = _normEmail(document.getElementById('se-email').value);
   const name = document.getElementById('se-name').value.replace(/\s+/g, ' ').trim();
-  const nameBefore = (s._rawName || s.name || '').trim();
-  const emailChanged = email !== oldEmail, nameChanged = name !== nameBefore;
-  if (!emailChanged && !nameChanged) { _closeModal('student-edit-modal'); return; }
+  const changeName = name !== (s._rawName || s.name || '').trim();
+  if (email === oldEmail && !changeName) { _closeModal('student-edit-modal'); return; }
   if (!name) { _seErr('Укажите имя'); return; }
   if (!/^[^\s@,;"']+@[^\s@,;"']+\.[a-z]{2,}$/i.test(email)) { _seErr('Проверьте адрес почты'); return; }
+  const data = { oldEmail, email, name, changeName, phone: s.phone || '' };
+  const signature = JSON.stringify(data);
+  if (_seRequest?.signature !== signature) _seRequest = { signature, id: crypto.randomUUID() };
   const btn = document.getElementById('se-save');
-  btn.disabled = true; btn.textContent = 'Проверяю…';
+  btn.disabled = true;
+  btn.textContent = 'Сохраняю…';
   document.getElementById('se-err').style.display = 'none';
-  const undo = [];
-  let wroteDb = false, nL = 0, nG = 0, nT = 0;
   try {
-    // 1) Проверка в листе
-    const chk = await _seProxy({ check: true, oldEmail, email, name, phone: s.phone || '' });
-    if (!chk.ok) {
-      _seErr(chk.error === 'email_taken' ? `Эта почта уже у ученика «${chk.name}» — склеивать двух людей нельзя` : (_SE_ERR[chk.error] || ('Не получилось: ' + chk.error)));
+    const token = await firebase.auth().currentUser.getIdToken();
+    const response = await fetch('https://ayv.chessupgrade.ru/v1/payments/student-edit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', authorization: 'Bearer ' + token },
+      body: JSON.stringify({ ...data, requestId: _seRequest.id }),
+    });
+    const result = await response.json();
+    if (!response.ok || result.ok !== true) {
+      if (response.status >= 500) throw new Error('Нет подтверждения записи. Нажмите «Сохранить» ещё раз.');
+      const error = result.error;
+      if (error === 'email_taken') _seErr(result.name ? 'Почта уже используется учеником «' + result.name + '»' : 'Почта уже привязана к другому аккаунту');
+      else if (error === 'edit_pending') _seErr('Предыдущая правка ещё сохраняется. Повторите через минуту.');
+      else if (error === 'sheet_changed') _seErr('Оплаты обновились во время сохранения. Нажмите «Сохранить» ещё раз.');
+      else _seErr(_SE_ERR[error] || error?.message || 'Не удалось сохранить правку');
       return;
     }
-    // 2) Своя база — одной операцией
-    btn.textContent = 'Переношу занятия…';
-    const batch = db.batch();
-    const renameLessons = !chk.shared;   // на общей почте занятия разных людей — имя в них не трогаем
-    if (emailChanged || (nameChanged && renameLessons)) {
-      const ls = await db.collection('lessons').where('studentEmail', '==', oldEmail).get();
-      ls.docs.forEach(d => {
-        const x = d.data(), upd = {}, before = {};
-        if (emailChanged) { upd.studentEmail = email; before.studentEmail = x.studentEmail; }
-        if (nameChanged && renameLessons && !x.isGuestCharge && !x.isExtraAttendee && x.studentName !== name) { upd.studentName = name; before.studentName = x.studentName || ''; }
-        if (Object.keys(upd).length) { batch.update(d.ref, upd); undo.push([d.ref, before]); nL++; }
-      });
-    }
-    if (emailChanged) {
-      const gs = await db.collection('groupLessons').get();
-      gs.docs.forEach(d => {
-        const g = d.data(), upd = {}, before = {};
-        ['studentEmails', 'attendedEmails', 'guestOf'].forEach(k => {
-          const v = _seSwap(g[k], oldEmail, email);
-          if (v) { upd[k] = v; before[k] = g[k]; }
-        });
-        if (nameChanged && upd.studentEmails && Array.isArray(g.studentNames)) {
-          const names = g.studentNames.slice();
-          (g.studentEmails || []).forEach((e, i) => { if (_normEmail(e) === oldEmail && i < names.length) names[i] = name; });
-          upd.studentNames = names; before.studentNames = g.studentNames;
-        }
-        if (Object.keys(upd).length) { batch.update(d.ref, upd); undo.push([d.ref, before]); nG++; }
-      });
-      const ts = await db.collection('trainers').get();
-      ts.docs.forEach(d => {
-        const v = _seSwap(d.data().assignedStudents, oldEmail, email);
-        if (v) { batch.update(d.ref, { assignedStudents: v }); undo.push([d.ref, { assignedStudents: d.data().assignedStudents }]); nT++; }
-      });
-    }
-    if (undo.length) { await batch.commit(); wroteDb = true; }
-    // 3) Лист оплат + привязка Telegram
-    btn.textContent = 'Сохраняю в оплатах…';
-    let res;
-    try { res = await _seProxy({ oldEmail, email, name, phone: s.phone || '' }); } catch (e) { res = { ok: false, error: e.message }; }
-    if (!res.ok) {
-      if (wroteDb) {   // откат базы: те же значения, что были до правки
-        const rb = db.batch();
-        undo.forEach(([ref, before]) => rb.update(ref, before));
-        await rb.commit();
-      }
-      _seErr((res.error === 'email_taken' ? `Эта почта уже у ученика «${res.name}»` : (_SE_ERR[res.error] || ('Не сохранилось: ' + res.error)))
-        + (wroteDb ? ' Перенос занятий отменён.' : ''));
-      return;
-    }
-    wroteDb = false; undo.length = 0;   // лист сохранён — дальше откатывать базу нельзя (оплаты уже на новой почте)
-    const parts = [`строк оплат: ${res.rows}`];
-    if (nL) parts.push(`занятий: ${nL}`);
-    if (nG) parts.push(`групп: ${nG}`);
-    if (nT) parts.push(`у тренеров: ${nT}`);
-    if (emailChanged) parts.push(res.links ? `Telegram: ${res.links}` : 'Telegram: привязка не найдена');
-    toast('Сохранено — ' + parts.join(', '), 'ok');
+    _seRequest = null;
+    toast(result.linkPending ? 'Сохранено. Привязка Telegram обновляется.' : 'Сохранено', 'ok');
     _closeModal('student-edit-modal');
-    try { sessionStorage.removeItem(_CACHE_KEY); sessionStorage.removeItem('repchess_used_v1'); } catch (e) {}
+    try { sessionStorage.removeItem(_CACHE_KEY); sessionStorage.removeItem(_USED_CACHE_KEY); } catch (e) {}
     _trainersCache = [];
     await loadStudents();
     await _enrichStudentsWithRemaining();
@@ -6348,13 +6278,10 @@ async function submitStudentEdit() {
     _balEmail = email;
     openStudentInfoModal(email);
   } catch (e) {
-    if (wroteDb) {
-      try { const rb = db.batch(); undo.forEach(([ref, before]) => rb.update(ref, before)); await rb.commit(); wroteDb = false; }
-      catch (e2) { _seErr('Сбой посреди сохранения, и откатить перенос занятий не удалось: ' + e2.message + '. Напишите разработчику, ничего не меняйте.'); return; }
-    }
-    _seErr('Не сохранилось: ' + (e.message || e) + (undo.length ? ' Перенос занятий отменён.' : ''));
+    _seErr(e.message || 'Не удалось проверить сохранение');
   } finally {
-    btn.disabled = false; btn.textContent = 'Сохранить';
+    btn.disabled = false;
+    btn.textContent = 'Сохранить';
   }
 }
 
@@ -8562,12 +8489,7 @@ async function loadInsights() {
   if (list) list.innerHTML = '<div class="empty">Загрузка...</div>';
   try {
     const idToken = await firebase.auth().currentUser.getIdToken();
-    const res = await fetch(_CSV + '?action=insights&token=' + encodeURIComponent(idToken));
-    const txt = await res.text();
-    if (txt === 'Unauthorized' || txt.startsWith('Error:')) { if (list) list.innerHTML = `<div class="empty">Ошибка: ${esc(txt)}</div>`; return; }
-    let parsed;
-    try { parsed = JSON.parse(txt); }
-    catch(_) { if (list) list.innerHTML = '<div class="empty">CRM-прокси вернул старый формат — нужно задеплоить <b>новую версию CRM-прокси</b> (проект с базой учеников, не бота).</div>'; return; }
+    const parsed = await RC_DATA.insights(idToken);
     _insData = parsed;
     renderInsightsSummary();
     renderInsights();
@@ -9342,10 +9264,12 @@ async function restoreCertCode() {
   } catch(e) { toast('Ошибка: ' + e.message, 'err'); }
 }
 
-// ── Добавление ученика вручную (сертификаты / пробные) — пишет строку в Table 2 через GAS ──
+// ── Добавление ученика вручную (сертификаты / пробные) — пишет строку в таблицу оплат через сервер ──
+let addStudentRequestId;
 function openAddStudentModal() {
   if (currentTrainer?.role !== 'admin') { toast('Добавлять учеников может только администратор', 'err'); return; }
   ['add-stud-name','add-stud-phone','add-stud-email'].forEach(id => { document.getElementById(id).value = ''; });
+  addStudentRequestId = crypto.randomUUID();
   document.getElementById('add-stud-lessons').value = 4;
   const btn = document.getElementById('add-stud-submit');
   btn.disabled = false; btn.textContent = 'Добавить в базу';
@@ -9370,12 +9294,13 @@ async function submitAddStudent() {
   btn.disabled = true; btn.textContent = 'Добавление...';
   try {
     const token = await firebase.auth().currentUser.getIdToken();
-    // Content-Type не задаём (text/plain) — иначе браузер шлёт preflight, который GAS не умеет
-    const res = await fetch(_CSV, { method: 'POST', body: JSON.stringify({ action: 'addStudent', token, name, phone, email, products }) });
-    const txt = await res.text();
-    let ok = false;
-    try { ok = !!JSON.parse(txt).ok; } catch(e) {}
-    if (!ok) throw new Error(txt.slice(0, 150) || 'пустой ответ сервера');
+    const res = await fetch('https://ayv.chessupgrade.ru/v1/payments/student', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', authorization: 'Bearer ' + token },
+      body: JSON.stringify({ requestId: addStudentRequestId, name, phone, email, products }),
+    });
+    const result = await res.json();
+    if (!res.ok || result.ok !== true) throw new Error(result.error?.message || 'Нет подтверждения записи');
 
     toast('Сертификат добавлен ✓', 'ok');
     _closeModal('add-student-modal');
@@ -9392,7 +9317,7 @@ async function submitAddStudent() {
   }
 }
 
-// ── Ручной баланс: приоритет над сайтом. Пишет override-строки в Table 2 через CRM-прокси. ──
+// ── Ручной баланс: приоритет над сайтом. Сервер сохраняет правку в таблицу оплат. ──
 const _BAL_CATS = [['bal-io','Индив. онлайн'],['bal-if','Индив. офлайн'],['bal-go','Групп. онлайн'],['bal-gf','Групп. офлайн']];
 let _balEmail = null;
 // Инлайн-панель ручного баланса внутри карточки ученика. Показывает текущее число по каждой
@@ -9437,13 +9362,13 @@ async function submitBalance() {
   const btn = document.getElementById('bal-submit'); btn.disabled = true; btn.textContent = 'Сохранение...';
   try {
     const token = await firebase.auth().currentUser.getIdToken();
-    // Content-Type не задаём (text/plain) — иначе браузер шлёт preflight, который GAS не умеет
-    // Имя строки override — исходное (совпадает со строками-оплатами по ключу email+имя),
-    // а не обогащённое ФИО, иначе override уедет в отдельную карточку.
-    const res = await fetch(_CSV, { method: 'POST', body: JSON.stringify({ action: 'setBalance', token, name: s._rawName || s.name, email: s.email, phone: s.phone || '', balances }) });
-    const txt = await res.text();
-    let ok = false; try { ok = !!JSON.parse(txt).ok; } catch(e) {}
-    if (!ok) throw new Error(txt.slice(0, 150) || 'пустой ответ сервера');
+    const res = await fetch('https://ayv.chessupgrade.ru/v1/payments/balance', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', authorization: 'Bearer ' + token },
+      body: JSON.stringify({ email: s.email, phone: s.phone || '', balances }),
+    });
+    const result = await res.json();
+    if (!res.ok || result.ok !== true) throw new Error(result.error?.message || result.error || 'Нет подтверждения записи');
     toast('Баланс сохранён ✓', 'ok');
     try { sessionStorage.removeItem(_CACHE_KEY); } catch(e) {}
     await loadStudents();

@@ -15,7 +15,7 @@
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
 <!-- Слой данных: при переезде на свою базу подменяет firebase.firestore() на API (см. datalayer.js) -->
-<script src="datalayer.js?v=6"></script>
+<script src="datalayer.js?v=crm-read-1"></script>
 <script src="lesson-balance.js?v=1"></script>
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -357,7 +357,6 @@ body { background:var(--bg); color:var(--text); font-family:'Segoe UI',system-ui
 // ══════════════════════════════════════════
 //  CONFIG
 // ══════════════════════════════════════════
-const CSV_URL = 'https://script.google.com/macros/s/AKfycbx7_UDm2N5BXftfgZbHa66gAs_ZnbT7ed-N9BuuGJowd3qcVztlrncg_bI_Hzsm_7_cAA/exec';
 const REFRESH_MS = 5 * 60 * 1000;
 
 // ══════════════════════════════════════════
@@ -726,8 +725,8 @@ async function doRefresh(force) {
     const user = auth.currentUser;
     if (!user) { setPill('Не авторизован','err'); return; }
     const tok = await user.getIdToken();
-    // Копия листа оплат в своей базе (доли секунды); при сбое datalayer.js сам идёт в Apps Script
-    const txt = await RC_DATA.paymentsCsv(CSV_URL, tok);
+    // Сервер использует копию оплат и при необходимости читает Google Таблицу напрямую.
+    const txt = await RC_DATA.paymentsCsv(tok);
     if (!txt || txt.length < 50 || txt === 'Unauthorized' || txt.startsWith('Error:')) throw new Error('Нет доступа к данным');
     processCSV(txt);
   } catch(e) {

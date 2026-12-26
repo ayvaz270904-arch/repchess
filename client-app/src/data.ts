@@ -1,5 +1,5 @@
 import { retrieveRawInitData, popup } from '@telegram-apps/sdk-react'
-import { BACKEND, APP_BUILD } from './config'
+import { APP_BUILD } from './config'
 import type { Cabinet, IndivSlots, Profile } from './types'
 import { adapt, type RawCabinet, type RawSlots } from './adapt'
 import { MOCK_CABINET, MOCK_CABINET_EMPTY } from './mock/cabinet'
@@ -8,6 +8,13 @@ import { MOCK_SLOTS } from './mock/slots'
 // В dev подпись initData поддельная — реальный GAS вернул бы auth. Поэтому в dev отдаём мок,
 // в проде (внутри Telegram) — реальные запросы к тому же бэкенду, что и старый client.html.
 const DEV = import.meta.env.DEV
+// Изолированная проверка переноса. Приложение не меняет данные в GAS и не
+// сохраняет ответы из копии базы на устройстве ученика.
+const TEST_BOOKING = import.meta.env.MODE === 'owner-booking' || import.meta.env.MODE === 'booking-fixture'
+const PREVIEW = import.meta.env.MODE === 'server-preview' || TEST_BOOKING
+const CABINET_SERVER = 'https://ayv.chessupgrade.ru/v1/telegram/cabinet/'
+const CABINET_BOOKING = new Set(['bookIndiv', 'cancelIndiv', 'joinGroup', 'leaveGroup'])
+let rejectedCabinetSession = ''
 
 export class ApiError extends Error {
   code: string
@@ -31,131 +38,116 @@ function rawInitData(): string {
   }
 }
 
-const POSTGRES_CABINET = 'https://ayv.chessupgrade.ru/v1/telegram/cabinet/'
-let postgresDeniedFor = ''
-let postgresBookingFor = ''
-let postgresProfileFor = ''
-const nativeProfileRoutes = new Set(['redeemCert'])
-const bookingRoutes = new Set(['bookIndiv', 'cancelIndiv', 'joinGroup', 'leaveGroup'])
+function cabinetRequest(route: string, body: Record<string, string>, timeout: number): Promise<Response> {
+  return fetch(CABINET_SERVER + route, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    cache: 'no-store',
+    credentials: 'omit',
+    redirect: 'error',
+    signal: AbortSignal.timeout(timeout),
+  })
+}
 
-
-async function readPostgres<T>(route: string, initData: string, timeout: number): Promise<T | undefined> {
-  if (!initData || postgresDeniedFor === initData) throw new ApiError('auth')
+async function cabinetRead<T>(route: string, initData: string, timeout: number): Promise<T | undefined> {
+  if (!initData || rejectedCabinetSession === initData) throw new ApiError('auth')
   try {
-    const response = await fetch(POSTGRES_CABINET + route, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      cache: 'no-store',
-      credentials: 'omit',
-      redirect: 'error',
-      signal: AbortSignal.timeout(timeout),
-      body: JSON.stringify({ initData }),
-    })
+    const response = await cabinetRequest(route, { initData }, timeout)
     if (response.status === 401) {
-      postgresDeniedFor = initData
+      rejectedCabinetSession = initData
       throw new ApiError('auth')
     }
     if (!response.ok) return
-    const data = await response.json()
-    if (data?.error === 'not_linked') throw new ApiError('not_linked')
-    if (data?.ok === true) {
-      if (route === 'cabinet') {
-        postgresBookingFor = ['owner', 'native'].includes(response.headers.get('x-repchess-booking') || '') ? initData : ''
-        postgresProfileFor = response.headers.get('x-repchess-profile') === 'native' ? initData : ''
-      }
-      return data as T
-    }
+    const result = await response.json()
+    if (result?.error === 'not_linked') throw new ApiError('not_linked')
+    if (result?.ok !== true && !(route === 'indivSlots' && result?.error === 'no_trainer')) return
+    return result as T
   } catch (error) {
     if (error instanceof ApiError) throw error
   }
 }
 
+async function nativePreferences<T>(params: URLSearchParams, initData: string): Promise<T> {
+  const fields = Object.fromEntries(params)
+  const action = fields.action
+  delete fields.action
+  if (action === 'subscriptions') fields.scope = 'subscriptions'
+  try {
+    const response = await cabinetRequest('setLessonFeedback', { initData, ...fields }, 15000)
+    const result = await response.json()
+    if (!response.ok) throw new ApiError(result?.error || 'server')
+    return result as T
+  } catch (error) {
+    if (error instanceof ApiError) throw error
+    throw new ApiError('network')
+  }
+}
+
 async function api<T = unknown>(params: string): Promise<T> {
-  const fields = new URLSearchParams(params)
-  const action = fields.get('action') || ''
-  const initData = rawInitData()
-  if (initData && (action === 'subscriptions' || action === 'setLessonFeedback')) {
-    const values = Object.fromEntries(fields)
-    delete values.action
-    if (action === 'subscriptions') values.scope = 'subscriptions'
-    let response: Response
-    try {
-      response = await fetch(POSTGRES_CABINET + 'setLessonFeedback', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        cache: 'no-store',
-        credentials: 'omit',
-        redirect: 'error',
-        signal: AbortSignal.timeout(15000),
-        body: JSON.stringify({ initData, ...values }),
-      })
-    } catch {
-      throw new ApiError('network')
+  const act = (/(?:^|&)action=([^&]*)/.exec(params) || [])[1] || 'load'
+  if (!PREVIEW) {
+    const initData = rawInitData()
+    if (!initData) throw new ApiError('auth')
+    if (act === 'subscriptions' || act === 'setLessonFeedback') {
+      return nativePreferences<T>(new URLSearchParams(params), initData)
     }
-    if (!response.ok) throw new ApiError(response.status === 401 ? 'auth' : 'server')
-    let result
-    try {
-      result = await response.json()
-    } catch {
+    if (act === 'saveProfile') {
+      const fields = new URLSearchParams(params)
+      fields.delete('action')
+      try {
+        const response = await cabinetRequest(act, { ...Object.fromEntries(fields), initData }, 15000)
+        return await response.json() as T
+      } catch {
+        throw new ApiError('network')
+      }
+    }
+    const booking = CABINET_BOOKING.has(act)
+    if (booking || act === 'redeemCert') {
+      const fields = new URLSearchParams(params)
+      fields.delete('action')
+      const body = { ...Object.fromEntries(fields), initData, ...(booking ? { requestId: crypto.randomUUID() } : {}) }
+      const send = async () => {
+        const response = await cabinetRequest(act, body, 15000)
+        if (response.status >= 500) throw new ApiError('server')
+        return await response.json() as T
+      }
+      try {
+        return await send().catch(send)
+      } catch {
+        throw new ApiError('server')
+      }
+    }
+    const readRoute = !params ? 'cabinet' : params === 'action=indivSlots' ? 'indivSlots' : ''
+    if (readRoute) {
+      const result = await cabinetRead<T>(readRoute, initData, 1800) ?? await cabinetRead<T>(readRoute, initData, 6500)
+      if (result !== undefined) return result
       throw new ApiError('server')
     }
-    // Два кабинета с общим номером продолжают сохранять настройки по прежнему маршруту.
-    if (result?.ok !== false || result.error !== 'not_linked') return result as T
-  }
-
-  if (initData && action === 'saveProfile') {
-    const values = Object.fromEntries(fields)
-    delete values.action
-    try {
-      const response = await fetch(POSTGRES_CABINET + 'saveProfile', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ initData, ...values }),
-        cache: 'no-store',
-        credentials: 'omit',
-        redirect: 'error',
-        signal: AbortSignal.timeout(15000),
-      })
-      const result = await response.json()
-      // Для двух исключённых кабинетов сохраняется прежний маршрут.
-      if (response.status !== 403 || result?.error !== 'not_linked') return result as T
-    } catch {
-      throw new ApiError('network')
-    }
-  }
-
-  const managedBooking = initData && postgresBookingFor === initData && bookingRoutes.has(action)
-  const managedProfile = initData && postgresProfileFor === initData && nativeProfileRoutes.has(action)
-  if (managedBooking || managedProfile) {
-    fields.delete('action')
-    const body = JSON.stringify({ ...Object.fromEntries(fields), initData, ...(managedBooking ? { requestId: crypto.randomUUID() } : {}) })
-    const send = async () => {
-      const response = await fetch(POSTGRES_CABINET + action, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        cache: 'no-store', credentials: 'omit', redirect: 'error',
-        signal: AbortSignal.timeout(15000), body,
-      })
-      if (response.status >= 500) throw new ApiError('server')
-      return await response.json() as T
-    }
-    try {
-      return await send().catch(send)
-    } catch {
-      throw new ApiError('server')
-    }
-  }
-
-  const route = params === '' ? 'cabinet' : params === 'action=indivSlots' ? 'indivSlots' : ''
-  if (route) {
-    const result = await readPostgres<T>(route, initData, 1800) ?? await readPostgres<T>(route, initData, 6500)
-    if (result !== undefined) return result
     throw new ApiError('server')
   }
-  const url = BACKEND + '?' + params + '&initData=' + encodeURIComponent(rawInitData()) + '&t=' + Date.now()
-  const act = (/(?:^|&)action=([^&]*)/.exec(params) || [])[1] || 'load'
   let res: Response
   try {
-    res = await fetch(url)
+    const fields = new URLSearchParams(params)
+    const route = fields.get('action') || 'cabinet'
+    const write = route !== 'cabinet' && route !== 'indivSlots'
+    const profile = import.meta.env.MODE === 'owner-booking' && ['saveProfile', 'setLessonFeedback', 'redeemCert'].includes(route)
+    if (write && !profile && (!TEST_BOOKING || !['joinGroup', 'leaveGroup', 'bookIndiv', 'cancelIndiv'].includes(route))) {
+      return { ok: false, error: 'read_only' } as T
+    }
+    fields.delete('action')
+    const body = JSON.stringify({
+      ...Object.fromEntries(fields), initData: rawInitData(),
+      ...(write && !profile ? { requestId: crypto.randomUUID() } : {}),
+    })
+    const send = () => fetch('/v1/repchess-preview/' + route, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      // Для POST нужен Origin сайта. В Referer не передаём путь и параметры.
+      cache: 'no-store', redirect: 'error', credentials: 'omit', referrerPolicy: 'strict-origin',
+      body, signal: AbortSignal.timeout(15000),
+    })
+    // При потере ответа повторяем тот же запрос с прежним идентификатором.
+    res = write && !profile ? await send().catch(send) : await send()
   } catch {
     trackError('api', act + ':network')
     throw new ApiError('network')
@@ -206,6 +198,7 @@ function cabinetCacheKey(): string {
 }
 
 export function getCachedCabinet(): Cabinet | null {
+  if (PREVIEW) return null
   try {
     const s = localStorage.getItem(cabinetCacheKey())
     return s ? (JSON.parse(s) as Cabinet) : null
@@ -215,6 +208,7 @@ export function getCachedCabinet(): Cabinet | null {
 }
 
 function saveCabinetCache(c: Cabinet): void {
+  if (PREVIEW) return
   try {
     localStorage.setItem(cabinetCacheKey(), JSON.stringify(c))
   } catch {
@@ -231,6 +225,7 @@ function slotsCacheKey(): string {
 }
 
 export function getCachedSlots(): IndivSlots | null {
+  if (PREVIEW) return null
   try {
     const s = localStorage.getItem(slotsCacheKey())
     return s ? (JSON.parse(s) as IndivSlots) : null
@@ -240,6 +235,7 @@ export function getCachedSlots(): IndivSlots | null {
 }
 
 function saveSlotsCache(s: IndivSlots): void {
+  if (PREVIEW) return
   try {
     localStorage.setItem(slotsCacheKey(), JSON.stringify(s))
   } catch {
@@ -249,6 +245,7 @@ function saveSlotsCache(s: IndivSlots): void {
 
 // Стереть кэш кабинета и слотов (например при not_linked/auth — личность не подтверждена).
 export function clearCachedCabinet(): void {
+  if (PREVIEW) return
   try {
     localStorage.removeItem(cabinetCacheKey())
     localStorage.removeItem(slotsCacheKey())
@@ -437,7 +434,8 @@ export async function claimPhone(phone: string): Promise<ClaimResult> {
     await delay(500)
     return { ok: true, pending: true, phone: phone }
   }
-  const url = POSTGRES_CABINET + 'contactRequest'
+  if (PREVIEW) return { ok: false, error: 'read_only' }
+  const url = CABINET_SERVER + 'contactRequest'
   const initData = rawInitData()
   if (!initData) return { ok: false, error: 'auth' }
   let response: Response
@@ -456,9 +454,6 @@ export async function claimPhone(phone: string): Promise<ClaimResult> {
   }
   try {
     const result: ClaimResult = await response.json()
-    if (response.ok && result.ok === false && result.error === 'legacy_contact') {
-      return api('action=claimPhone&phone=' + encodeURIComponent(phone))
-    }
     if (!response.ok && result.ok !== false) return { ok: false, error: 'server' }
     return result
   } catch {
@@ -485,7 +480,9 @@ let trackBuffer: TrackedEvent[] = []
 let trackTimer: ReturnType<typeof setTimeout> | null = null
 let trackHooked = false
 
+const EVENT_TRIAL = import.meta.env.MODE === 'owner-booking' && import.meta.env.VITE_EVENT_TRIAL === '1'
 function flushTrack(): void {
+  if (PREVIEW && !EVENT_TRIAL) return
   if (trackTimer) {
     clearTimeout(trackTimer)
     trackTimer = null
@@ -496,7 +493,16 @@ function flushTrack(): void {
   const now = Date.now()
   const items = batch.map((event) => [event.ev, event.det, Math.max(0, Math.round((now - event.at) / 1000))])
   try {
-    fetch(POSTGRES_CABINET + 'track', {
+    if (EVENT_TRIAL) {
+      const items = batch.map(e => [e.ev, e.ev === 'tab' ? e.det : '', Math.round((now - e.at) / 1000)])
+      fetch('/v1/repchess-preview/track', {
+        method: 'POST', credentials: 'omit', redirect: 'error', referrerPolicy: 'strict-origin',
+        keepalive: true, headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ initData: rawInitData(), batch: crypto.randomUUID(), items }),
+      }).catch(() => {})
+      return
+    }
+    fetch(CABINET_SERVER + 'track', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ initData, batch: crypto.randomUUID(), version: APP_BUILD, items }),
@@ -517,7 +523,7 @@ function flushTrack(): void {
 const TRACK_IMMEDIATE = ['open']
 
 export function track(event: string, detail?: string): void {
-  if (DEV) return
+  if (DEV || (PREVIEW && !EVENT_TRIAL)) return
   try {
     if (!event) return
     trackBuffer.push({ ev: event, det: detail ? String(detail).slice(0, 80) : '', at: Date.now() })
@@ -579,6 +585,7 @@ export async function confirmDialog(message: string): Promise<boolean> {
     return true
   }
 }
+
 export type Channel = 'mail' | 'week'
 type Preferences = Record<Channel, boolean>
 let demoPreferences: Preferences = { mail: true, week: true }
@@ -587,7 +594,7 @@ export async function subscriptions(channel?: Channel, enabled?: boolean): Promi
     if (channel && typeof enabled === 'boolean') demoPreferences = { ...demoPreferences, [channel]: enabled }
     return demoPreferences
   }
-  const action = 'subscriptions'
+  const action = PREVIEW ? 'setLessonFeedback&scope=subscriptions' : 'subscriptions'
   const result = await api<Preferences & { ok: boolean }>('action=' + action +
     (channel ? '&channel=' + channel + '&enabled=' + (enabled ? '1' : '0') : ''))
   if (!result.ok || typeof result.mail !== 'boolean' || typeof result.week !== 'boolean'
