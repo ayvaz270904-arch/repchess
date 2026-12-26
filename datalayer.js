@@ -16,8 +16,8 @@
   'use strict'
 
   var RC_BACKEND_DEFAULT = 'api'   // с 10.11.2026 — своя база; откат: 'firestore'
-  var RC_API_BASE = 'https://repchess-api.ayvaz-270904.workers.dev'
-  var CRM_API_BASE = 'https://ayv.chessupgrade.ru'
+  var RC_API_BASE = 'https://ayv.chessupgrade.ru'
+  var RC_LINK_BASE = 'https://repchess-api.ayvaz-270904.workers.dev'
 
   var backend = RC_BACKEND_DEFAULT
   try {
@@ -28,7 +28,7 @@
   } catch (e) { /* приватный режим — остаёмся на значении по умолчанию */ }
 
   function crmRead(path, idToken) {
-    return fetch(CRM_API_BASE + path, { headers: { authorization: 'Bearer ' + idToken } })
+    return fetch(RC_API_BASE + path, { headers: { authorization: 'Bearer ' + idToken } })
       .then(function (response) {
         if (!response.ok) throw new Error('Сервер вернул ошибку ' + response.status)
         return response
@@ -43,7 +43,7 @@
     return crmRead('/v1/insights', idToken).then(function (response) { return response.json() })
   }
 
-  window.RC_DATA = { backend: backend, apiBase: RC_API_BASE, payments: 'api', paymentsCsv: paymentsCsv, insights: insights }
+  window.RC_DATA = { backend: backend, apiBase: RC_API_BASE, linkBase: RC_LINK_BASE, payments: 'api', paymentsCsv: paymentsCsv, insights: insights }
   if (backend !== 'api') return   // работаем с Firestore как раньше
 
   // ── Отметка времени (замена firebase.firestore.Timestamp) ──

@@ -1,5 +1,5 @@
 // Версия кэша — меняй при необходимости принудительно сбросить старый кэш у всех
-const CACHE = 'repchess-v6-crm-read';
+const CACHE = 'repchess-v7-server-api';
 
 // Новый SW активируется сразу, не дожидаясь закрытия вкладок
 self.addEventListener('install', () => self.skipWaiting());

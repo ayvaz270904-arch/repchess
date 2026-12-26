@@ -14,7 +14,7 @@
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
 <!-- Слой данных: при переезде на свою базу подменяет firebase.firestore() на API (см. datalayer.js) -->
-<script src="datalayer.js?v=crm-read-1"></script>
+<script src="datalayer.js?v=server-api-1"></script>
 <script src="lesson-balance.js?v=1"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
@@ -1946,7 +1946,7 @@ let currentUser = null;
 let currentTrainer = null;  // Firestore trainer doc
 // Метка сборки: видно в консоли и в «Админ → 📦 Версия», чтобы всегда понимать,
 // какой код реально загружен. Обновлять вместе с заметными правками тренерки.
-const APP_VERSION = '26.12-server-crm-native';
+const APP_VERSION = '26.12-server-api';
 console.log('%c♟ Rep Chess тренерка · ' + APP_VERSION, 'color:#CF4B4E;font-weight:700;font-size:13px');
 try { document.getElementById('app-version-badge').textContent = APP_VERSION; } catch (e) {}
 
@@ -6287,7 +6287,7 @@ async function submitStudentEdit() {
 
 // ── Ссылки-источники ──
 let _lk = null, _lkAt = 0, _lkLoading = false, _lkFresh = '', _lkShowArch = false;
-const _lkGo = slug => RC_DATA.apiBase + '/go/' + slug;
+const _lkGo = slug => RC_DATA.linkBase + '/go/' + slug;
 async function loadLinks(force) {
   const box = document.getElementById('lk-body');
   if (!box || currentTrainer?.role !== 'admin') return;
