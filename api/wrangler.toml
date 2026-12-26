@@ -1,31 +1,10 @@
-# Cloudflare Worker «repchess-api» — API между тренеркой/CRM/ботом и Postgres.
-# Отдельный проект, не сайт: выкладывается командой `npx wrangler deploy` из папки api/.
-# Секреты задаёт владелец (значения в репозиторий не попадают):
-#   npx wrangler secret put DATABASE_URL — строка подключения к базе postgresql://…
-#   npx wrangler secret put SERVICE_KEY  — служебный ключ для бота и CRM-прокси
-# Адрес и логин базы тоже только в секрете: репозиторий публичный.
+# Конфигурация для переключения после сверки маршрутов на сервере.
+# Разворачивается под прежним именем Worker, без подключения к PostgreSQL.
+# SERVICE_KEY сохраняет вход для Apps Script. SERVER_SERVICE_KEY нужен для запроса к Node.
 name = "repchess-api"
-main = "src/worker.js"
+main = "src/worker-compat.js"
 compatibility_date = "2026-07-01"
-compatibility_flags = ["nodejs_compat"]
+workers_dev = true
 
-[vars]
-# Рабочая схема (переключение 10.11.2026). staging — тестовая копия на 09.11, не трогать в работе.
-PGSCHEMA = "prod"
-FIREBASE_PROJECT_ID = "repchess-trainer"
-ALLOWED_ORIGINS = "https://repchess.ayvaz-270904.workers.dev,https://ayvaz270904-arch.github.io"
-AUTH_PROVIDERS = "firebase,service"
-# Бот для ссылок-источников: /go/<метка> → https://t.me/<BOT_USERNAME>?start=src_<метка> (src/links.js)
-BOT_USERNAME = "RepChessEducation_bot"
-# Копия оплат обновляется сервером через Google Sheets API.
 [triggers]
 crons = []
-
-# Подключение к базе через Hyperdrive (см. src/worker.js). Конфигурация repchess-db создана
-# 10.11.2026: кэш запросов выключен, sslmode verify-ca, сертификат центра repchess-db-ca
-# (центр сервера базы, загружен `wrangler cert upload certificate-authority`).
-# Пароль базы хранится в самой конфигурации; при его смене:
-#   npx wrangler hyperdrive update <id> --origin-password "…"
-[[hyperdrive]]
-binding = "HYPERDRIVE"
-id = "fbb2b8ab3dda4dfd846f2fd4f66bbfde"
