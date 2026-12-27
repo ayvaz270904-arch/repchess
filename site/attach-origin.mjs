@@ -19,9 +19,18 @@ if (!entrySource.includes(legacyCabinet)) throw Error('Адрес кабинет
 const startServer = 'const server = createNodeServer(publicUrl.origin, requestEnv, deps)'
 const nextEntry = replaceOnce(entrySource.replaceAll(legacyCabinet, "(publicUrl.origin+'/v1/repchess/app/index.html')"), startServer,
   `const {staticSite}=await import('../../site/origin.mjs')
-const serveSite=staticSite(new URL('../../site-public/',import.meta.url))
+const {scheduleSiteSync}=await import('../../site/sync.mjs')
+const {homedir}=await import('node:os')
+const {join}=await import('node:path')
+const siteDeploy=join(homedir(),'repchess-stage-service','pages-deploy')
+const serveSite=staticSite(join(siteDeploy,'current'))
+const serveSiteSnapshot=staticSite(new URL('../../site-public/',import.meta.url))
+scheduleSiteSync(siteDeploy)
 const previousPilotRoute=deps.pilotRoute
-deps.pilotRoute=async request=>await serveSite(request) ?? await previousPilotRoute?.(request)
+deps.pilotRoute=async request=>await (async () => {
+  const result=await serveSite(request)
+  return result?.status===404 ? await serveSiteSnapshot(request) : result
+})() ?? await previousPilotRoute?.(request)
 ${startServer}`)
 
 const legacyOriginCheck = "    if (url.search || request.headers.get('origin')!==origin) return new Response(null,{status:403})\n"
