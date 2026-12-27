@@ -1,11 +1,9 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
-// Собранный бандл кладём в корень репозитория в /app — его раздаёт текущий Cloudflare Worker.
-// base='/app/' — чтобы пути к ассетам были /app/assets/... а не /assets/...
-// https://vite.dev/config/
+// Одна сборка работает на сервере и на прежнем адресе Cloudflare.
 export default defineConfig({
-  base: '/app/',
+  base: './',
   plugins: [react()],
   build: {
     outDir: '../app',

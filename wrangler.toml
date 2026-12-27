@@ -1,8 +1,15 @@
 name = "repchess"
+main = "site/worker.mjs"
 compatibility_date = "2026-07-01"
 
 # Статический сайт: раздаём файлы из корня репозитория (index.html, trainer.html, client.html и т.д.)
 [assets]
 directory = "."
+binding = "ASSETS"
+run_worker_first = [
+  "/index.html", "/trainer.html", "/client.html", "/app", "/app/*", "/certificate.html",
+  "/datalayer.js", "/lesson-balance.js", "/sw.js", "/manifest-crm.json",
+  "/manifest-trainer.json", "/icon.svg", "/mascot-queen.svg", "/mascot-queen-line.png", "/fonts/*"
+]
 # Отдаём файлы по их точным путям без редиректов (/trainer.html так и остаётся /trainer.html)
 html_handling = "none"
