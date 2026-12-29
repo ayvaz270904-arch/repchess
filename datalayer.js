@@ -39,11 +39,19 @@
     return crmRead('/v1/payments', idToken).then(function (response) { return response.text() })
   }
 
+  async function studentSnapshot(idToken) {
+    const response = await crmRead('/v1/payments?balances=1', idToken)
+    const data = await response.json()
+    if (typeof data.text !== 'string' || !data.balances || typeof data.balances !== 'object')
+      throw new Error('Не удалось получить остатки занятий')
+    return data
+  }
+
   function insights(idToken) {
     return crmRead('/v1/insights', idToken).then(function (response) { return response.json() })
   }
 
-  window.RC_DATA = { backend: backend, apiBase: RC_API_BASE, linkBase: RC_LINK_BASE, payments: 'api', paymentsCsv: paymentsCsv, insights: insights }
+  window.RC_DATA = { backend: backend, apiBase: RC_API_BASE, linkBase: RC_LINK_BASE, payments: 'api', paymentsCsv: paymentsCsv, studentSnapshot: studentSnapshot, insights: insights }
   if (backend !== 'api') return   // работаем с Firestore как раньше
 
   // ── Отметка времени (замена firebase.firestore.Timestamp) ──

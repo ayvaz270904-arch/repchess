@@ -702,10 +702,6 @@ html.app-light .home-hero {
 .grp-left {
   color: var(--rc-red);
 }
-/* Правая колонка строки: состояние сверху, действия под ним.
-   Отступ 10px, а не прежние 2: «с другом» лепилось вплотную к «Записаться»,
-   и палец попадал не туда. Промах тут дорогой — рядом стоят «записать одного»
-   и «записать двоих», а в записанном состоянии ещё и «Отменить». */
 .grp-after {
   display: flex;
   flex-direction: column;
@@ -787,29 +783,6 @@ html.app-light .home-hero {
   color: var(--rc-text);
   /* Тренер пишет списками с переносами — в одну строку это каша */
   white-space: pre-line;
-}
-
-/* Форма записи с другом — блок под строкой занятия */
-.grp-guest {
-  padding: 4px 16px 14px;
-}
-.grp-guest-note {
-  margin-bottom: 10px;
-  font-size: 12.5px;
-  line-height: 1.35;
-  color: var(--rc-hint);
-}
-.grp-guest-inp {
-  margin-bottom: 10px;
-}
-.grp-guest-btns {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-/* Кнопка «Записаться вдвоём» тянется, «Отмена» занимает ровно свой размер */
-.grp-guest-btns > *:last-child {
-  flex: 0 0 auto;
 }
 
 /* Блок «нужен пакет» в индивидуальных занятиях: текст + кнопка покупки */
@@ -2247,8 +2220,6 @@ body {
   box-shadow: none;
   background: #f3e3e1;
 }
-/* 16.11: правая колонка с «Записаться» + «с другом» выше текста строки и при выравнивании
-   по центру вылезала на разделитель сверху. Даём колонке поля — строка растёт сама. */
 .grp-after {
   padding: 10px 0 4px;
 }

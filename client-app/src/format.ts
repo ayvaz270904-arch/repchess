@@ -16,13 +16,22 @@ export function plural(n: number, one: string, few: string, many: string): strin
   return many
 }
 
+export function cabinetDateIso(d: string): string {
+  const match = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(d || '')
+  return match ? `${match[3]}-${match[2]}-${match[1]}` : ''
+}
+
+export function moscowDateIso(date = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Moscow' }).format(date)
+}
+
 // «27.08.2026» → «27 августа». Год дописываем, только если он не текущий:
 // в списке из десятка занятий «.2026» в каждой строке — чистый шум, но и
 // потерять год у прошлогодней записи нельзя.
 export function ruDate(d: string): string {
-  const m = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(d || '')
-  if (!m) return d || ''
-  const dt = new Date(m[3] + '-' + m[2] + '-' + m[1] + 'T12:00:00')
+  const iso = cabinetDateIso(d)
+  if (!iso) return d || ''
+  const dt = new Date(iso + 'T12:00:00')
   if (isNaN(dt.getTime())) return d
   const sameYear = dt.getFullYear() === new Date().getFullYear()
   return new Intl.DateTimeFormat('ru-RU', {

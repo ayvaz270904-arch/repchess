@@ -1,4 +1,4 @@
-import type { Cabinet, GroupLesson, IconName, Schedule } from './types'
+import type { Cabinet, GroupLesson, IconName, IndivSlots, Schedule } from './types'
 import { BUY_LINKS } from './config'
 
 // ── Сырой ответ GAS (как строит bot.gs doGet) ──
@@ -58,15 +58,9 @@ export interface RawCabinet {
   refLink?: string
 }
 
-export interface RawSlots {
+export interface RawSlots extends IndivSlots {
   ok: boolean
   error?: string
-  trainer?: string
-  trainerRating?: number | null
-  canOffline: boolean
-  canOnline: boolean
-  remaining: number
-  days: { date: string; dow: string; label: string; slots: { time: string; format: 'both' | 'offline' | 'online' }[] }[]
 }
 
 const CATS: { key: string; group: 'indiv' | 'group'; cat: string; title: string; icon: IconName; color: string }[] = [
@@ -91,10 +85,10 @@ export function adapt(raw: RawCabinet): Cabinet {
     until: nextExpiry ? `до ${nextExpiry}` : undefined,
   }))
 
-  const canJoin = (fmt: 'online' | 'offline') =>
-    (byCat['Групп. ' + (fmt === 'online' ? 'онлайн' : 'офлайн')] || 0) > 0 && remaining > 0
-
-  const openGroups: GroupLesson[] = (raw.openGroups || []).map((g) => ({ ...g, canJoin: canJoin(g.format) }))
+  const openGroups: GroupLesson[] = (raw.openGroups || []).map((g) => {
+    const count = byCat[g.format === 'online' ? 'Групп. онлайн' : 'Групп. офлайн'] || 0
+    return { ...g, canJoin: count >= 1 }
+  })
 
   return {
     name: raw.name || 'ученик',

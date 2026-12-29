@@ -15,8 +15,8 @@
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
 <!-- Слой данных: при переезде на свою базу подменяет firebase.firestore() на API (см. datalayer.js) -->
-<script src="datalayer.js?v=server-api-1"></script>
-<script src="lesson-balance.js?v=1"></script>
+<script src="datalayer.js?v=server-api-2"></script>
+<script src="lesson-balance.js?v=7"></script>
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; }
 :root {
@@ -212,7 +212,7 @@ body { background:var(--bg); color:var(--text); font-family:'Segoe UI',system-ui
   <div class="header-right">
     <span id="status-pill" class="status-pill spin">Загрузка...</span>
     <span id="next-refresh" class="status-pill" style="display:none"></span>
-    <button class="btn btn-gold" onclick="doRefresh(true)">🔄 Обновить</button>
+    <button class="btn btn-gold" onclick="doRefresh()">🔄 Обновить</button>
     <button class="btn btn-ghost" onclick="doLogout()">Выйти</button>
   </div>
 </div>
@@ -245,7 +245,7 @@ body { background:var(--bg); color:var(--text); font-family:'Segoe UI',system-ui
   <div class="err-card">
     <h3>⚠ Не удалось загрузить данные</h3>
     <p id="err-msg">Проверь подключение к интернету и попробуй снова.</p>
-    <br><button class="btn btn-gold" onclick="doRefresh(true)">Попробовать снова</button>
+    <br><button class="btn btn-gold" onclick="doRefresh()">Попробовать снова</button>
   </div>
 </div>
 
@@ -360,92 +360,6 @@ body { background:var(--bg); color:var(--text); font-family:'Segoe UI',system-ui
 const REFRESH_MS = 5 * 60 * 1000;
 
 // ══════════════════════════════════════════
-//  PRICE HISTORY
-//  До 18 марта 2026 — старые цены, с 18 — новые
-// ══════════════════════════════════════════
-const PRICE_CHANGE = new Date('2026-03-18');
-
-// Тарифы списком: одна цена может принадлежать ДВУМ тарифам (10000 = Групп.онлайн×10 и Индив.офлайн×4),
-// поэтому подбор идёт по паре цена+размер пакета из названия товара ("4 занятия - 1x10000")
-const TARIFFS_OLD = [
-  {cat:'Групп. офлайн', lessons:1,  price:1500},
-  {cat:'Групп. офлайн', lessons:4,  price:5500},
-  {cat:'Групп. офлайн', lessons:10, price:12000},
-  {cat:'Групп. онлайн', lessons:1,  price:1000},
-  {cat:'Групп. онлайн', lessons:4,  price:3600},
-  {cat:'Групп. онлайн', lessons:10, price:8000},
-  {cat:'Индив. офлайн', lessons:1,  price:2500},
-  {cat:'Индив. офлайн', lessons:4,  price:9000},
-  {cat:'Индив. офлайн', lessons:10, price:21000},
-  {cat:'Индив. онлайн', lessons:1,  price:1700},
-  {cat:'Индив. онлайн', lessons:4,  price:6400},
-  {cat:'Индив. онлайн', lessons:10, price:15000},
-];
-const TARIFFS_NEW = [
-  {cat:'Групп. офлайн', lessons:1,  price:1800},
-  {cat:'Групп. офлайн', lessons:4,  price:6500},
-  {cat:'Групп. офлайн', lessons:10, price:15500},
-  {cat:'Групп. онлайн', lessons:1,  price:1200},
-  {cat:'Групп. онлайн', lessons:4,  price:4400},
-  {cat:'Групп. онлайн', lessons:10, price:10000},  // при цене без размера пакета — этот вариант (выше в списке)
-  {cat:'Индив. офлайн', lessons:1,  price:2800},
-  {cat:'Индив. офлайн', lessons:4,  price:10000},  // различается по "4 занятия" в названии
-  {cat:'Индив. офлайн', lessons:10, price:23500},
-  {cat:'Индив. онлайн', lessons:1,  price:2000},
-  {cat:'Индив. онлайн', lessons:4,  price:7200},
-  {cat:'Индив. онлайн', lessons:10, price:17000},
-  {cat:'Гроссмейстер',  lessons:1,  price:6000},
-];
-
-// ЕДИНАЯ логика для CRM, кабинета тренера и бота.
-// Определяет тариф по СТРОКЕ товара (а не только по цене) — работает и для промо (цена 0), и для скидок.
-function identifyProduct(productStr, price, date) {
-  const p = (productStr || '').toLowerCase();
-  const isNew = date ? date >= PRICE_CHANGE : true;
-  const tariffs = isNew ? TARIFFS_NEW : TARIFFS_OLD;
-
-  // Кол-во пакетов и цена тарифа из строки "Nx<цена>" (напр. "1x1200")
-  let qty = 1, catPrice = 0;
-  const xm = p.match(/(\d+)\s*x\s*(\d+)/);
-  if (xm) { qty = parseInt(xm[1]) || 1; catPrice = parseInt(xm[2]) || 0; }
-  if (!catPrice) catPrice = Math.round(price) || 0;
-
-  // Занятий в пакете из названия ("N занят...")
-  let perPack = 0;
-  const lm = p.match(/(\d+)\s*занят/);
-  if (lm) perPack = parseInt(lm[1]);
-
-  // Ключевые слова в названии — если есть, они главнее прайса
-  const isGM = p.includes('гросс'), isIndiv = p.includes('индив'),
-        isOnline = p.includes('онлайн'), isOffline = p.includes('офлайн'), isGroup = p.includes('групп');
-  let cat = '';
-  if (isGM)                      cat = 'Гроссмейстер';
-  else if (isIndiv && isOffline) cat = 'Индив. офлайн';
-  else if (isIndiv)              cat = 'Индив. онлайн';
-  else if (isGroup && isOffline) cat = 'Групп. офлайн';
-  else if (isGroup && isOnline)  cat = 'Групп. онлайн';
-  else if (isOffline)            cat = 'Групп. офлайн';
-  else if (isOnline)             cat = 'Групп. онлайн';
-
-  // Подбор тарифа: сначала точное совпадение цена+размер пакета, потом только цена
-  let t = null;
-  if (catPrice) {
-    if (perPack) t = tariffs.find(x => x.price === catPrice && x.lessons === perPack) || null;
-    if (!t) t = tariffs.find(x => x.price === catPrice) || null;
-  }
-  if (!cat && t) cat = t.cat;
-  if (!perPack && t) perPack = t.lessons;
-  if (!perPack) perPack = 1;
-
-  const lessons = perPack * qty;
-  // Срок действия пакета. Общее правило: 1 занятие — месяц, 4 — три, 10 — полгода.
-  // Держать одинаково с bot.gs и trainer.html. Отдельного срока у подарков нет —
-  // они живут по тому же правилу, что и обычные покупки.
-  const months = lessons >= 10 ? 6 : lessons >= 4 ? 3 : 1;
-  return { cat: cat || 'Другое', lessons: lessons, months: months, label: cat ? `${cat} ×${lessons}` : 'Другое' };
-}
-
-// ══════════════════════════════════════════
 //  STATE
 // ══════════════════════════════════════════
 let students={}, allPaidRows=[], filteredRows=[];
@@ -453,13 +367,6 @@ let charts_={};
 let _tab='all', _sSort={key:'lastPay',dir:-1}, _aSort={key:'totalSpent',dir:-1};
 let _lastRefresh=0, _timer=null;
 let _dateFrom=null, _dateTo=null;
-let usedLessonsMap={};  // representative-email → кол-во проведённых занятий
-// Сырые проведённые занятия [email, _date] — читаем всю коллекцию lessons не чаще раза в 30 минут.
-// Раньше читали на каждом автообновлении (каждые 5 мин) — это тысячи чтений в час из лимита
-// Firebase Spark 50K/сутки; 09.11.2026 лимит кончился, и встали бот, кабинет и CRM.
-let _usedRaw=null, _usedAt=0, _usedErr=false;
-const USED_TTL_MS = 30 * 60 * 1000;
-let _emailAlias={};     // email → представительский email того же человека (склейка по телефону)
 // ЕДИНЫЙ КЛЮЧ ЛИЧНОСТИ (одна логика с тренеркой, ботом, клиентом): телефон (последние 10 цифр), иначе email.
 function personKey(email, phone){
   const d = String(phone==null?'':phone).replace(/\D/g,'');
@@ -555,80 +462,13 @@ async function doLogin() {
 
 function doLogout() { auth.signOut(); }
 
-async function loadUsedLessons(force) {
-  if (force || !_usedRaw || Date.now() - _usedAt > USED_TTL_MS) {
-    try {
-      const db = firebase.firestore();
-      let q = db.collection('lessons');
-      // В своей базе берём только поля для подсчёта (select — расширение datalayer.js);
-      // в Firestore такого метода нет, там документы читаются целиком, как раньше.
-      if (typeof q.select === 'function') q = q.select('status', 'studentEmail', '_date', 'type', 'format');
-      const snap = await q.get();
-      const raw = [];
-      snap.forEach(doc => {
-        const d = doc.data();
-        // Списывают баланс только ПРОВЕДЁННЫЕ: done или старые записи без статуса.
-        // pending/rescheduled/cancelled/absent НЕ списывают (единое правило CRM/тренер/бот)
-        if (d.status && d.status !== 'done') return;
-        const email = (d.studentEmail||'').toLowerCase().trim();
-        if (!email || !d._date) return;             // без почты некому, без даты в хронологию не поставить
-        raw.push([email, d._date, RC_LESSON_BALANCE.lessonCategory(d.type, d.format)]);   // тип — для гашения по типам
-      });
-      _usedRaw = raw; _usedAt = Date.now(); _usedErr = false;
-    } catch(e) {
-      console.warn('Firestore read:', e);
-      _usedErr = true;   // оставляем прошлую копию, если она была
-    }
-  }
-  // Карту строим заново каждый раз: склейка почт (_emailAlias) могла измениться с новыми оплатами.
-  // Фолдим все email человека к его представительскому (карточки склеены по телефону).
-  // Групповые занятия отдельно НЕ считаем: у каждого участника группы и так
-  // создаётся индивидуальная запись в lessons — иначе был бы двойной счёт
-  usedLessonsMap = {};
-  (_usedRaw || []).forEach(([email, date, cat]) => {
-    const rep = _emailAlias[email] || email;
-    (usedLessonsMap[rep] = usedLessonsMap[rep] || []).push(date + '|' + (cat || ''));   // 'дата|тип', сортировка = по дате
-  });
-}
-
 function getBalance(key) {
-  const s = students[key];
-  if (!s) return null;
-  const now = new Date();
-  // Ручная правка ПРИБАВЛЯЕТСЯ к оплатам с сайта (знак учитывается — своп); по категории не ниже нуля.
-  const override = {};   // cat -> { delta, date }
-  (s.overrides||[]).forEach(o => { override[o.cat] = { delta: (override[o.cat]?override[o.cat].delta:0) + o.lessons, date: o.date }; });
-  let purchased = 0;
-  const packs = [], siteByCat = {}, siteAfter = {};
-  for (const p of s.payments) {
-    const cnt = p.prod?.lessons || 1;
-    const cat = p.prod?.cat || '';
-    const months = p.prod?.months ?? (cnt >= 10 ? 6 : cnt >= 4 ? 3 : 1);
-    let exp = null;
-    if (p.date) {
-      exp = new Date(p.date);
-      exp.setMonth(exp.getMonth() + months);
-      packs.push({ d: p.date, exp, n: cnt, cat });
-    }
-    if (exp && exp < now) continue;
-    purchased += cnt;
-    if (!cat) continue;
-    siteByCat[cat] = (siteByCat[cat] || 0) + cnt;
-    if (override[cat]?.date && p.date && p.date > override[cat].date) siteAfter[cat] = (siteAfter[cat] || 0) + cnt;
-  }
-  for (const c in override) {
-    const after = siteAfter[c] || 0;
-    const before = siteByCat[c] || 0;
-    purchased += Math.max(0, before - after + override[c].delta) + after - before;
-  }
-  const lessons = RC_LESSON_BALANCE.fromEntries(usedLessonsMap[s.email.toLowerCase()] || []);
-  const { remaining, nextExpiry } = RC_LESSON_BALANCE.calculate({ packs, lessons, override, now, sharedEmail: s.sharedEmail });
-  return { purchased, used: lessons.length, remaining: Math.max(0, remaining), remainingRaw: remaining, nextExpiry };
+  return students[key]?.balance || null;
 }
 
 function balanceBadge(email) {
   const b = getBalance(email);
-  if (!b || !b.purchased) return '<span style="color:var(--text2);font-size:.8rem">—</span>';
+  if (!b || (!b.purchased && !b.used && !b.remaining)) return '<span style="color:var(--text2);font-size:.8rem">—</span>';
   const r = b.remaining;
   const color = r <= 0 ? 'var(--red)' : r <= 2 ? 'var(--orange)' : 'var(--green)';
   return `<span style="color:${color};font-weight:700">${r}</span>`;
@@ -716,19 +556,17 @@ function computeFiltered() {
 // ══════════════════════════════════════════
 //  FETCH
 // ══════════════════════════════════════════
-// force = кнопка «Обновить»: перечитать и занятия из Firebase (иначе — раз в 30 мин)
-let _forceUsed=false;
-async function doRefresh(force) {
-  _forceUsed = force === true;
+async function doRefresh() {
   setPill('Загружаю...','spin');
   try {
     const user = auth.currentUser;
     if (!user) { setPill('Не авторизован','err'); return; }
     const tok = await user.getIdToken();
     // Сервер использует копию оплат и при необходимости читает Google Таблицу напрямую.
-    const txt = await RC_DATA.paymentsCsv(tok);
+    const {text:txt, balances} = await RC_DATA.studentSnapshot(tok);
+    if (user !== auth.currentUser) return;
     if (!txt || txt.length < 50 || txt === 'Unauthorized' || txt.startsWith('Error:')) throw new Error('Нет доступа к данным');
-    processCSV(txt);
+    processCSV(txt, balances);
   } catch(e) {
     hide('loading-state'); hide('dashboard');
     show('error-state');
@@ -806,9 +644,9 @@ function getTg(r){
 // ══════════════════════════════════════════
 //  PROCESS
 // ══════════════════════════════════════════
-function processCSV(txt) {
+function processCSV(txt, balances) {
   const rows=parseCSV(txt);
-  allPaidRows=[]; students={}; _emailAlias={};
+  allPaidRows=[]; students={};
 
   for(const row of rows){
     const email=(row['Email']||'').toLowerCase().trim();
@@ -820,33 +658,22 @@ function processCSV(txt) {
     if((row['Name']||'').length>s.name.length)s.name=row['Name'];
     if(!s.telegram)s.telegram=getTg(row);
     if(!s.phone&&row['Phone'])s.phone=row['Phone'];
-    _emailAlias[email]=s.email;   // все email человека → его представительский email (для проведённых занятий)
-
-    if((row['paymentid']||'').trim()==='manual:override'){
-      // Ручная правка (может быть отрицательной — своп). Держим отдельно от s.payments.
-      const _op=identifyProduct(row['products']||'',0,null);
-      const _sm=String(row['products']||'').match(/(-?\d+)\s*занят/i);
-      (s.overrides=s.overrides||[]).push({cat:_op.cat, lessons:_sm?parseInt(_sm[1],10):_op.lessons, date:parseDate(row['sent'])});
-    }else if(isPaid(row)){
+    if ((row['paymentid']||'').trim()==='manual:override') continue;
+    if(isPaid(row)){
       const price=parsePrice(row['price']);
       const _prodStr=row['products']||'';
       if(price>0 || _prodStr){   // промо (цена 0) тоже учитываем, если есть товар
         const date=parseDate(row['sent']);
-        const prod=identifyProduct(_prodStr,price,date);
+        const prod=RC_LESSON_BALANCE.identifyProduct(_prodStr,price,date);
         allPaidRows.push({...row, _date:date, _price:price, _prod:prod});
         s.payments.push({date,product:_prodStr,price,prod});
       }
     }else{s.freeCnt++;}
   }
 
-  // Одна почта на нескольких людей (подарочные покупки): занятия записаны на почту,
-  // разделить их нечем → долг таким не начисляем
-  const _byMail={};
-  for(const s of Object.values(students)){ const e=String(s.email||'').toLowerCase();
-    if(e)(_byMail[e]=_byMail[e]||[]).push(s); }
-  Object.keys(_byMail).forEach(e=>{ if(_byMail[e].length>1)_byMail[e].forEach(x=>x.sharedEmail=true); });
-
   for(const s of Object.values(students)){
+    s.balance = balances[s.key];
+    if (!Number.isFinite(s.balance?.remaining)) throw new Error('Не получен баланс ученика');
     s.payments.sort((a,b)=>(a.date||0)-(b.date||0));
     s.totalSpent=s.payments.reduce((t,p)=>t+p.price,0);
     s.payCount=s.payments.length;
@@ -864,11 +691,7 @@ function processCSV(txt) {
   show('filter-bar');
   computeFiltered();
   renderAll();
-  // Подгружаем баланс занятий из Firebase асинхронно
-  loadUsedLessons(_forceUsed).then(()=>{
-    renderAll();
-    if (_usedErr) setPill(`⚠ ${dt} · ${rows.length} записей · списания из Firebase не загрузились`,'err');
-  });
+
 }
 
 function isActiveDate(d){return!!d&&(Date.now()-d.getTime())<=30*86400000;}
@@ -1020,7 +843,7 @@ function openModal(key){
       <div><div class="kpi-label">Всего оплачено</div><div style="margin-top:4px;font-size:1.1rem;font-weight:700;color:var(--accent)">${s.hasPaid?fmtM(total):'—'}</div></div>
       <div><div class="kpi-label">Занятий куплено</div><div style="margin-top:4px;font-weight:700">${lessons}</div></div>
       <div><div class="kpi-label">Покупок</div><div style="margin-top:4px;font-weight:700">${s.payCount}</div></div>
-      ${(()=>{const b=getBalance(s.key);if(!b||!b.purchased)return'';const c=b.remaining<=0?'var(--red)':b.remaining<=2?'var(--orange)':'var(--green)';return`<div><div class="kpi-label">Проведено занятий</div><div style="margin-top:4px;font-weight:700">${b.used}</div></div><div><div class="kpi-label">Остаток занятий</div><div style="margin-top:4px;font-size:1.2rem;font-weight:800;color:${c}">${b.remaining}</div></div>`;})()}
+      ${(()=>{const b=getBalance(s.key);if(!b||(!b.purchased&&!b.used&&!b.remaining))return'';const c=b.remaining<=0?'var(--red)':b.remaining<=2?'var(--orange)':'var(--green)';return`<div><div class="kpi-label">Проведено занятий</div><div style="margin-top:4px;font-weight:700">${b.used}</div></div><div><div class="kpi-label">Остаток занятий</div><div style="margin-top:4px;font-size:1.2rem;font-weight:800;color:${c}">${b.remaining}</div></div>`;})()}
     </div>
     ${pays.length?`<div class="kpi-label" style="margin-bottom:10px">История оплат (${pays.length})</div>
     <table class="tbl" style="font-size:.8rem">

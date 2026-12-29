@@ -4,7 +4,7 @@ import type { Cabinet } from '../types'
 import { CellIcon } from '../ui/CellIcon'
 import { MascotEmpty } from '../ui/MascotEmpty'
 import { plural, ruDate, lessonType } from '../format'
-import { lessonTone, purchaseTone } from '../ui/tones'
+import { lessonTone } from '../ui/tones'
 
 function money(n: number): string {
   return String(Math.round(n || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ₽'
@@ -145,7 +145,7 @@ export function HistoryScreen({ data }: { data: Cabinet }) {
               key={p.id}
               multiline
               readOnly
-              before={<CellIcon name={p.price ? 'card' : 'gift'} tone={purchaseTone(p.label)} />}
+              before={<CellIcon name={p.price ? 'card' : 'gift'} tone={lessonTone(p.label)} />}
               // Было просто «истёк» — непонятно, что именно: оплата, доступ, занятия.
               subtitle={ruDate(p.date) + (p.expired ? ' · срок действия истёк' : '')}
               // Сертификат и подарочное занятие приходят строкой с ценой 0 — и в списке

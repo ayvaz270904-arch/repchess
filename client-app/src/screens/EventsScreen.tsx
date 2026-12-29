@@ -1,5 +1,6 @@
 import { List, Section, Cell, Button } from '@telegram-apps/telegram-ui'
 import type { Cabinet, IconName, FeaturedEvent, ScheduleDay } from '../types'
+import { moscowDateIso } from '../format'
 import { CellIcon } from '../ui/CellIcon'
 import { MascotEmpty } from '../ui/MascotEmpty'
 import { eventTone } from '../ui/tones'
@@ -58,7 +59,7 @@ function mondayOf(today: string): string {
 
 export function EventsScreen({ data }: { data: Cabinet }) {
   // Сегодняшняя дата в формате YYYY-MM-DD по МСК — совпадает с d.date из расписания
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Moscow' }).format(new Date())
+  const today = moscowDateIso()
   // Бот отдаёт сохранённое расписание целиком, пока не прошёл его последний день. Если пост
   // захватил понедельник следующей недели, в понедельник висела вся прошлая неделя.
   // Прошедшие дни показываем только с понедельника текущей недели.

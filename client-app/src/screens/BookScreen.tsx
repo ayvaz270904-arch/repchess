@@ -1,24 +1,23 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { List, Section, Cell, Button, Input, SegmentedControl, Spinner } from '@telegram-apps/telegram-ui'
-import type { Cabinet, GroupLesson, IndivSlots } from '../types'
+import { List, Section, Cell, Button, SegmentedControl, Spinner } from '@telegram-apps/telegram-ui'
+import type { Cabinet, GroupLesson, IndivSlots, SlotDay } from '../types'
 import { CellIcon } from '../ui/CellIcon'
 import { MascotEmpty } from '../ui/MascotEmpty'
 import { openUrl, haptic, selectionHaptic } from '../telegram/ui'
 import { fetchSlots, getCachedSlots, bookIndiv, joinGroup, leaveGroup, confirmDialog, track, safeAction, ApiError } from '../data'
 import { errText, isBalanceMismatch } from '../errors'
 // 14.11: рейтинг тренеров клиентам не показываем (решение владельца); бот его по-прежнему отдаёт
-import { plural } from '../format'
+import { cabinetDateIso, moscowDateIso, plural } from '../format'
 
 export function BookScreen({ data, onReload }: { data: Cabinet; onReload: () => void }) {
   // Стартуем из кэша (мгновенно, без спиннера), свежие слоты подтянем фоном.
   const [slots, setSlots] = useState<IndivSlots | null>(() => getCachedSlots())
   const slotsRef = useRef(slots)
   const [slotsErr, setSlotsErr] = useState('')
-  const [fmt, setFmt] = useState<'offline' | 'online'>(() => {
-    const c = getCachedSlots()
-    return c && !c.canOffline && c.canOnline ? 'online' : 'offline'
-  })
-  const [dayDate, setDayDate] = useState<string>(() => getCachedSlots()?.days[0]?.date ?? '')
+  const [fmt, setFmt] = useState<'offline' | 'online'>(() =>
+    slots && !slots.canOffline && slots.canOnline ? 'online' : 'offline'
+  )
+  const [dayDate, setDayDate] = useState(() => slots?.days[0]?.date ?? '')
   const [bookMsg, setBookMsg] = useState('')
   const [grpMsg, setGrpMsg] = useState('')
   // Ссылка на покупку — та же, что на Главной, но с меткой места. Тильда кладёт
@@ -49,9 +48,7 @@ export function BookScreen({ data, onReload }: { data: Cabinet; onReload: () => 
     loadSlotsData()
   }, [loadSlotsData])
 
-  async function book(time: string) {
-    const day = slots?.days.find((d) => d.date === dayDate) ?? slots?.days[0]
-    if (!day) return
+  async function book(day: SlotDay, time: string) {
     const ok = await confirmDialog(`Записаться на ${day.label} в ${time} (${fmt === 'online' ? 'онлайн' : 'офлайн'})?`)
     if (!ok) return
     haptic()
@@ -71,27 +68,23 @@ export function BookScreen({ data, onReload }: { data: Cabinet; onReload: () => 
     }
   }
 
-  async function join(g: GroupLesson, withGuest?: boolean, guestName?: string) {
+  async function join(g: GroupLesson) {
     haptic()
-    setGrpMsg(withGuest ? 'Записываю двоих…' : 'Записываю…')
-    const r = await safeAction(joinGroup(g.id, withGuest, guestName))
+    setGrpMsg('Записываю…')
+    const r = await safeAction(joinGroup(g.id))
     if (r.ok) {
-      track(withGuest ? 'group_join_guest' : 'group_join')
-      setGrpMsg(withGuest ? '✅ Вы записаны вдвоём!' : '✅ Вы записаны!')
+      track('group_join')
+      setGrpMsg('✅ Вы записаны!')
       onReload()
     } else {
-      // При записи вдвоём «нужен активный пакет» читается как ошибка системы —
-      // человек же видит свой баланс. Говорим прямо, чего именно не хватило.
-      const short = withGuest && isBalanceMismatch(r.error)
-        ? 'На двоих не хватает занятий на балансе'
-        : errText(r.error)
-      setGrpMsg('⚠️ ' + short)
-      if (isBalanceMismatch(r.error)) onReload()   // экран показывал не то, что на сервере
+      const mismatch = isBalanceMismatch(r.error)
+      setGrpMsg('⚠️ ' + errText(r.error))
+      if (mismatch) onReload()   // экран показывал не то, что на сервере
     }
   }
 
   async function leave(g: GroupLesson) {
-    const ok = await confirmDialog('Отменить запись на групповое занятие?')
+    const ok = await confirmDialog(g.myGuest ? 'Отменить запись для вас и гостя?' : 'Отменить запись на групповое занятие?')
     if (!ok) return
     haptic()
     setGrpMsg('Отменяю…')
@@ -187,15 +180,12 @@ function renderIndiv(
   dayDate: string,
   setFmt: (f: 'offline' | 'online') => void,
   setDayDate: (d: string) => void,
-  book: (time: string) => void,
+  book: (day: SlotDay, time: string) => void,
   bookMsg: string,
   buyUrl?: string,
 ): ReactNode {
   if (!s.canOffline && !s.canOnline) {
     return <NeedPack text="Для записи нужен активный пакет индивидуальных занятий." buyUrl={buyUrl} />
-  }
-  if (s.remaining < 1) {
-    return <NeedPack text="Занятия на балансе закончились — продлите пакет, и запись откроется." buyUrl={buyUrl} />
   }
   if (!s.days.length) {
     return <Cell multiline readOnly>У тренера нет свободных слотов на ближайшие 2 недели.</Cell>
@@ -236,7 +226,7 @@ function renderIndiv(
       {list.length ? (
         <div className="slot-grid">
           {list.map((sl) => (
-            <button key={sl.time} className="slot" onClick={() => book(sl.time)}>
+            <button key={sl.time} className="slot" onClick={() => book(day, sl.time)}>
               {sl.time}
               <span className="sf">{sl.format === 'offline' ? '📍' : sl.format === 'online' ? '💻' : ''}</span>
             </button>
@@ -253,9 +243,8 @@ function renderIndiv(
 
 // «01.09.2026» (так шлёт бот, _fmtDate) → ключ для группировки и человеческая подпись дня
 function parseGroupDate(d: string): { iso: string; label: string } {
-  const m = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(d || '')
-  if (!m) return { iso: d || '', label: d || '' }
-  const iso = m[3] + '-' + m[2] + '-' + m[1]
+  const iso = cabinetDateIso(d)
+  if (!iso) return { iso: d || '', label: d || '' }
   // Полдень, чтобы часовой пояс браузера не сдвинул день на соседний
   const label = new Intl.DateTimeFormat('ru-RU', { weekday: 'short', day: 'numeric', month: 'long' })
     .format(new Date(iso + 'T12:00:00'))
@@ -265,7 +254,7 @@ function parseGroupDate(d: string): { iso: string; label: string } {
 type GroupDay = { iso: string; label: string; isToday: boolean; items: GroupLesson[] }
 
 function groupByDay(list: GroupLesson[]): GroupDay[] {
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Moscow' }).format(new Date())
+  const today = moscowDateIso()
   const days: GroupDay[] = []
   for (const g of list) {
     const { iso, label } = parseGroupDate(g.date)
@@ -283,21 +272,14 @@ function GroupRow({
   buyUrl,
 }: {
   g: GroupLesson
-  onJoin: (g: GroupLesson, withGuest?: boolean, guestName?: string) => void
+  onJoin: (g: GroupLesson) => void
   onLeave: (g: GroupLesson) => void
   buyUrl?: string
 }) {
-  const [guestOpen, setGuestOpen] = useState(false)
-  const [guestName, setGuestName] = useState('')
   const [noteOpen, setNoteOpen] = useState(false)
   const note = (g.notes || '').trim()
   const iconName = g.format === 'online' ? 'globe' : 'pin'
   const full = !!g.max && g.count >= g.max
-  // Сколько мест нужно: себе и другу, а если уже записан — только другу.
-  // Занятость в g.count приходит с сервера УЖЕ с гостями, поэтому здесь честно.
-  const needSeats = g.joined ? 1 : 2
-  const roomForGuest = !g.max || g.max - g.count >= needSeats
-  const canBringGuest = g.canJoin !== false && g.regOpen !== false && !g.attendanceDone && !g.myGuest && roomForGuest
   // Счётчик мест показываем только когда он что-то значит: «3/8 чел.» — шум,
   // «осталось 2 места» — повод записаться сейчас. Порог — две трети занятых.
   const left = g.max ? g.max - g.count : 0
@@ -313,11 +295,6 @@ function GroupRow({
     after = (
       <div className="grp-after">
         <span className="grp-joined">{g.myGuest ? '✓ Вы и друг' : '✓ Вы записаны'}</span>
-        {canBringGuest && !guestOpen && (
-          <button className="grp-act" onClick={() => { haptic(); setGuestOpen(true) }}>
-            + друг
-          </button>
-        )}
         <button className="grp-act" onClick={() => onLeave(g)}>
           Отменить
         </button>
@@ -355,11 +332,6 @@ function GroupRow({
         <Button size="s" onClick={() => onJoin(g)}>
           Записаться
         </Button>
-        {canBringGuest && !guestOpen && (
-          <button className="grp-act" onClick={() => { haptic(); setGuestOpen(true) }}>
-            с другом
-          </button>
-        )}
       </div>
     )
   }
@@ -396,33 +368,6 @@ function GroupRow({
       {note && noteOpen && (
         <div className="les-note">
           <div className="les-note-txt">{note}</div>
-        </div>
-      )}
-      {/* Форма друга живёт отдельным блоком под строкой: в правой колонке ячейки
-          поле ввода не поместилось бы, а в модалку Telegram текст не введёшь. */}
-      {guestOpen && (
-        <div className="grp-guest">
-          <div className="grp-guest-note">
-            Друг займёт место в группе, и с вашего баланса спишется второе занятие.
-          </div>
-          <Input
-            className="grp-guest-inp"
-            value={guestName}
-            onChange={(e) => setGuestName(e.currentTarget.value)}
-            placeholder="Имя друга (необязательно)"
-          />
-          <div className="grp-guest-btns">
-            <Button
-              size="s"
-              stretched
-              onClick={() => { setGuestOpen(false); onJoin(g, true, guestName.trim()) }}
-            >
-              {g.joined ? 'Добавить друга' : 'Записаться вдвоём'}
-            </Button>
-            <Button size="s" mode="bezeled" onClick={() => { setGuestOpen(false); setGuestName('') }}>
-              Отмена
-            </Button>
-          </div>
         </div>
       )}
       {showLinks &&

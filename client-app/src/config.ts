@@ -1,6 +1,6 @@
 // Версия сборки кабинета — уходит с каждым событием (?action=track&v=…), чтобы в «Пульсе
 // кабинета» падение раздела можно было связать с выкладкой. Менять при каждой заметной правке.
-export const APP_BUILD = '12.26-server-cabinet'
+export const APP_BUILD = '12.29-solo-booking'
 
 export const POLICY_URL = 'https://edu.repchess.ru/policy'
 export const OFFER_URL = 'https://edu.repchess.ru/offer'

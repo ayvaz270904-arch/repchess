@@ -1,10 +1,11 @@
 import type { Cabinet } from '../types'
+import { moscowDateIso } from '../format'
 
 // Даты афиши считаем от СЕГОДНЯ: с зашитыми августовскими днями вся неделя в превью
 // была «прошедшей» и приглушённой — цвета событий на ней не разглядеть.
 function evDay(offset: number): { date: string; label: string } {
   const d = new Date(Date.now() + offset * 86400000)
-  const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Moscow' }).format(d)
+  const date = moscowDateIso(d)
   const dm = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', timeZone: 'Europe/Moscow' }).format(d)
   const wd = new Intl.DateTimeFormat('ru-RU', { weekday: 'short', timeZone: 'Europe/Moscow' }).format(d)
   return { date, label: dm + ', ' + wd.replace('.', '') }

@@ -3,23 +3,12 @@
 // в styles.css (--rc-c-*), здесь только правило, что каким цветом красить.
 export type IconTone = 'neutral' | 'red' | 'indiv' | 'group' | 'tour' | 'master'
 
-export function kindTone(kind: 'indiv' | 'group'): IconTone {
-  return kind === 'indiv' ? 'indiv' : 'group'
-}
-
-// Тип занятия с бота: «Индив. · офлайн» / «Групповое · онлайн» (fmtItem в bot.gs).
+// Вид занятия по подписи из истории занятий или покупок, включая сертификаты.
 export function lessonTone(type: string): IconTone {
   const t = String(type || '').toLowerCase()
   if (/индив/.test(t)) return 'indiv'
   if (/групп/.test(t)) return 'group'
   return 'neutral'
-}
-
-// Подпись покупки: «Индив. офлайн ×4», «Групп. онлайн ×10», у сертификата —
-// «Сертификат REP-… — Индив. офлайн, 4 занятия» (identifyProduct). Если вид по
-// подписи не понять — нейтральный, а не выдуманный.
-export function purchaseTone(label: string): IconTone {
-  return lessonTone(label)
 }
 
 // Событие афиши — по словам в названии. Порядок важен: «турнир для начинающих»
