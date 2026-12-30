@@ -883,6 +883,12 @@ button,input,select,textarea{font-family:inherit;}
         </div>
       </div>
 
+      <div class="card" data-sec="settings" id="system-card" style="margin-bottom:14px">
+        <div class="card-head"><span class="card-title">Состояние системы</span>
+          <button class="btn-sm" id="system-refresh" onclick="loadSystemStatus()">Обновить</button></div>
+        <div class="card-body" id="system-report" aria-live="polite" style="font-size:.82rem"></div>
+      </div>
+
       <!-- Пульс кабинета (13.11.2026): события бота и кабинета за сегодня против того же часа
            вчера. Смотреть после каждой выкладки — раздел, который перестал работать, сразу
            «проседает». Данные — своя база (api/src/events.js), пишет бот. -->
@@ -1946,7 +1952,7 @@ let currentUser = null;
 let currentTrainer = null;  // Firestore trainer doc
 // Метка сборки: видно в консоли и в «Админ → 📦 Версия», чтобы всегда понимать,
 // какой код реально загружен. Обновлять вместе с заметными правками тренерки.
-const APP_VERSION = '30.12-attendance';
+const APP_VERSION = '30.12-status';
 console.log('%c♟ Rep Chess тренерка · ' + APP_VERSION, 'color:#CF4B4E;font-weight:700;font-size:13px');
 try { document.getElementById('app-version-badge').textContent = APP_VERSION; } catch (e) {}
 
@@ -5468,7 +5474,7 @@ function showPage(name) {
   if (name==='record')  loadHomePage(Date.now() - _homeLoadedAt < 60000);
   if (name==='history') loadHistory();
   if (name==='group')   loadGroupLessons();
-  if (name==='admin')   { loadAdminData(); loadPulse(); loadLinks(); }
+  if (name==='admin')   { loadAdminData(); loadPulse(); loadLinks(); loadSystemStatus(); }
   if (name==='mail')    loadMail();
   if (name==='finance') { finCheckAccess(); }
   if (name==='schedule') loadSchedulePage();
@@ -5604,6 +5610,47 @@ function _pulseBar() {
       <span class="k" style="font-size:.8rem;color:var(--text2)">по</span>
       <input class="form-inp" type="date" id="pulse-to" value="${esc(_pulseTo)}" style="margin:0;width:auto" onchange="pulseRange()"></div>` : '');
 }
+function systemStatusHTML(data){
+  const names={api:'API',main:'Основная база',botDb:'База бота',sync:'Синхронизация оплат',purchases:'Уведомления о покупках',plans:'Проверка рассылок',logs:'Чтение журналов',spike:'Частота ошибок'};
+  const categories={type:'API · TypeError',network:'API · сеть',api:'API · прочее',queue:'Бот · очереди',bot:'Бот · прочее',overflow:'Превышен лимит журнала'};
+  const fmt=t=>new Date(t).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+  const totals={}, bars=data.days.map(({date,counts})=>{
+    let n=0;
+    for(const k of Object.keys(categories)){ const v=Number(counts?.[k])||0; n+=v; totals[k]=(totals[k]||0)+v; }
+    return {day:esc(date.slice(5).split('-').reverse().join('.')),n:counts?n:null};
+  });
+  const peak=Math.max(1,...bars.map(x=>x.n));
+  const failures=Object.keys(names).filter(k=>!data.checks[k]).map(k=>names[k]);
+  if(data.deliveryError) failures.push('Доставка в Telegram');
+  const ok=data.fresh&&!failures.length;
+  const title=!data.fresh?'Нет свежих данных от бота':ok?'Все проверки пройдены':'Проверить — '+failures.join(', ');
+  return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+    <strong style="color:${ok?'#207049':'#b43831'}">● ${title}</strong><span class="dim">${fmt(data.at)} МСК</span></div>
+    <div style="margin:18px 0 10px"><b>Записи об ошибках за 7 дней</b> · за 5 минут ${Number(data.errors)}</div>
+    <div style="display:flex;align-items:end;gap:6px">${bars.map(({day,n})=>`<div style="flex:1;text-align:center;font-size:.73rem">${n??'—'}
+    <div style="height:${2+42*n/peak}px;background:${n?'#c94a42':'#ddd'};margin:4px 0;border-radius:3px"></div>${day}</div>`).join('')}</div>
+    <div class="dim" style="margin:10px 0">Сбор с ${fmt(data.since)} МСК. Прочерк — нет данных.</div>
+    <details><summary style="cursor:pointer;font-weight:700">Сервисы и причины ошибок</summary>
+    <div style="margin:10px 0">${Object.entries(names).map(([k,name])=>`<div style="display:flex;justify-content:space-between;gap:6px;padding:4px 0">${name}<b>${!data.fresh?'—':data.checks[k]?'Норма':'Проверить'}</b></div>`).join('')}</div>
+    ${Object.entries(categories).filter(([k])=>totals[k]).map(([k,name])=>name+' — '+totals[k]).join('<br>')||'Записей об ошибках нет'}
+    <div class="dim" style="margin-top:10px">Telegram оповестит администратора при сбое от двух минут или пяти записях за пять минут, а также после восстановления.</div></details>
+    <div style="border-top:1px solid #ddd;margin-top:12px;padding-top:10px">${data.queue?'Уведомления · в очереди '+Number(data.queue.pending)+' · на проверке '+Number(data.queue.review):'Очередь недоступна'}</div>`;
+}
+async function loadSystemStatus(){
+  const target=document.getElementById('system-report'),btn=document.getElementById('system-refresh');
+  if(currentTrainer?.role!=='admin'||btn.disabled)return;
+  btn.disabled=true;
+  target.textContent='Проверяем состояние сервисов…';
+  try{
+    const token=await firebase.auth().currentUser.getIdToken();
+    const res=await fetch(RC_DATA.apiBase+'/v1/system-status',{headers:{authorization:'Bearer '+token},cache:'no-store',signal:AbortSignal.timeout(12000)});
+    if(!res.ok)throw Error();
+    const report=await res.json();
+    if(currentTrainer?.role==='admin')target.innerHTML=systemStatusHTML(report);
+  }catch{target.textContent='Не удалось получить данные. Нажми «Обновить», чтобы повторить.';}
+  finally{btn.disabled=false;}
+}
+
 async function loadPulse(force) {
   const box = document.getElementById('pulse-body');
   if (!box || currentTrainer?.role !== 'admin') return;
