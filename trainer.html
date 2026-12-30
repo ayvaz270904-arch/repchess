@@ -1946,7 +1946,7 @@ let currentUser = null;
 let currentTrainer = null;  // Firestore trainer doc
 // Метка сборки: видно в консоли и в «Админ → 📦 Версия», чтобы всегда понимать,
 // какой код реально загружен. Обновлять вместе с заметными правками тренерки.
-const APP_VERSION = '29.12-server-balance';
+const APP_VERSION = '30.12-attendance';
 console.log('%c♟ Rep Chess тренерка · ' + APP_VERSION, 'color:#CF4B4E;font-weight:700;font-size:13px');
 try { document.getElementById('app-version-badge').textContent = APP_VERSION; } catch (e) {}
 
@@ -2998,6 +2998,66 @@ function refreshGrpStudentSearch() {
   }
 }
 
+function _groupEmail(email) {
+  return String(email || '').trim().toLowerCase();
+}
+
+// В кабинете участник может записаться без ID. Гостей учитываем отдельно.
+function _groupRoster(g, added = []) {
+  const members = new Map();
+  function include(s) {
+    const key = _groupEmail(s.email);
+    if (!key) return;
+    const prev = members.get(key);
+    if (!prev || (!prev.id && s.id)) members.set(key, s);
+  }
+  (g.studentEmails || []).forEach((email, i) => include({
+    email, name: g.studentNames?.[i] || email, id: g.studentIds?.[i] || ''
+  }));
+  added.forEach(include);
+  return [...members.values()];
+}
+
+function _readAttendance(g) {
+  const roster = _groupRoster(g, _attendNewExpected);
+  const checked = new Set();
+  document.querySelectorAll('#attend-expected-list .attend-row[data-attend-email]').forEach(row => {
+    if (row.querySelector('.attend-check')?.classList.contains('on')) checked.add(_groupEmail(row.dataset.attendEmail));
+  });
+  const present = roster.filter(s => checked.has(_groupEmail(s.email)));
+  return {
+    expectedEmails: roster.map(s => s.email), expectedNames: roster.map(s => s.name),
+    expectedIds: roster.map(s => s.id || ''),
+    attendedEmails: present.map(s => s.email), attendedNames: present.map(s => s.name)
+  };
+}
+
+function _writeExpectedLessons(batch, indSnap, g, groupId, expectedEmails, attendedEmails) {
+  const existing = new Map();
+  for (const doc of indSnap.docs) {
+    const data = doc.data();
+    if (!data.isGuestCharge) existing.set(_groupEmail(data.studentEmail), doc.ref);
+  }
+  const present = new Set(attendedEmails);
+  for (const email of expectedEmails) {
+    const attended = present.has(email);
+    const ref = existing.get(_groupEmail(email));
+    if (ref) {
+      batch.update(ref, { status: attended ? 'done' : 'absent', attended });
+    } else {
+      const s = students.find(x => x.email === email);
+      const ref = db.collection('lessons').doc();
+      batch.set(ref, {
+        trainerId: g.trainerId, trainerName: g.trainerName,
+        studentEmail: email, studentName: s?.name || email, studentId: s?.id || '',
+        _date: g._date, format: g.format, type: 'group', notes: g.notes || '',
+        status: attended ? 'done' : 'absent', attended, groupLessonId: groupId,
+        createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+      });
+    }
+  }
+}
+
 async function selectStudent(sid, prefix) {
   const s = students.find(x => x.id === sid);
   if (!s) return;
@@ -3019,7 +3079,7 @@ async function selectStudent(sid, prefix) {
     checkRecTrainerAssignment();
 
   } else if (prefix === 'grp') {
-    if (grpSelectedStudents.find(x => x.id === s.id)) return;
+    if (grpSelectedStudents.some(x => _groupEmail(x.email) === _groupEmail(email))) return;
     // Групповые занятия: назначение тренер→ученик не требуется
     grpSelectedStudents.push(s);
     renderGrpTags();
@@ -3492,9 +3552,7 @@ async function openEditGroupModal(groupId, viewMode) {
 
   editingGroupId = groupId;
   // Заполняем студентов из существующей группы
-  grpSelectedStudents = (g.studentEmails||[]).map((email, i) => ({
-    email, name: (g.studentNames||[])[i]||email, id: (g.studentIds||[])[i]||''
-  }));
+  grpSelectedStudents = _groupRoster(g);
   renderGrpTags();
   document.getElementById('grp-date').value = g._date || '';
   document.getElementById('grp-time').value = g.time || '';
@@ -7938,20 +7996,7 @@ async function submitAttendance() {
   if (!g.attendanceMarked && !_grpStarted(g)) { toast(_grpNotStartedMsg(g), 'err'); return; }
 
   const isAdmin = currentTrainer.role === 'admin';
-  const expectedEmails = [...(g.studentEmails || []), ..._attendNewExpected.map(s=>s.email)];
-  const expectedNames  = [...(g.studentNames  || []), ..._attendNewExpected.map(s=>s.name)];
-
-  // Отмеченные чекбоксы
-  const attendedEmails = [], attendedNames = [];
-  document.querySelectorAll('#attend-expected-list .attend-row[data-attend-email]').forEach(row => {
-    const check = row.querySelector('.attend-check');
-    if (check?.classList.contains('on')) {
-      const email = row.dataset.attendEmail;
-      attendedEmails.push(email);
-      const idx = expectedEmails.indexOf(email);
-      attendedNames.push(idx >= 0 ? (expectedNames[idx] || email) : email);
-    }
-  });
+  const {expectedEmails, expectedNames, expectedIds, attendedEmails, attendedNames} = _readAttendance(g);
 
   // Дополнительные (от тренера — только текст)
   const extraRaw = [];
@@ -8001,6 +8046,7 @@ async function submitAttendance() {
     // Если добавили новых ожидаемых (только admin)
     if (_attendNewExpected.length > 0) {
       updateData.studentEmails = expectedEmails;
+      updateData.studentIds = expectedIds;
       updateData.studentNames  = expectedNames;
       updateData.count = expectedEmails.length;
     }
@@ -8009,24 +8055,7 @@ async function submitAttendance() {
     // Обновляем/создаём balance-записи для ожидаемых учеников
     const _lessonsRef = db.collection('lessons').where('groupLessonId','==',groupId);
     const indSnap = await (isAdmin ? _lessonsRef : _lessonsRef.where('trainerId','==',currentUser.uid)).get();
-    const existingByEmail = {};
-    indSnap.docs.forEach(doc => { if (doc.data().isGuestCharge) return; existingByEmail[doc.data().studentEmail] = doc; });   // гостевые записи не мешают учёту участников
-    for (const email of expectedEmails) {
-      const attended = attendedEmails.includes(email);
-      const s = students.find(x => x.email === email);
-      if (existingByEmail[email]) {
-        batch.update(existingByEmail[email].ref, { status: attended ? 'done' : 'absent', attended });
-      } else {
-        const ref = db.collection('lessons').doc();
-        batch.set(ref, {
-          trainerId: g.trainerId, trainerName: g.trainerName,
-          studentEmail: email, studentName: s?.name || email, studentId: s?.id || '',
-          _date: g._date, format: g.format, type: 'group', notes: g.notes || '',
-          status: attended ? 'done' : 'absent', attended, groupLessonId: groupId,
-          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-        });
-      }
-    }
+    _writeExpectedLessons(batch, indSnap, g, groupId, expectedEmails, attendedEmails);
     // Balance-записи для найденных в базе из extraMatched
     const existingExtraNames = new Set(
       indSnap.docs.filter(d => d.data().isExtraAttendee).map(d => d.data().studentName)
@@ -8036,6 +8065,7 @@ async function submitAttendance() {
       if (x.isExtraAttendee && x.status !== 'done' && extraMatched.some(m => m.name === x.studentName)) batch.update(d.ref, { status: 'done', attended: true });
     });
     for (const m of extraMatched) {
+      if (m.email && expectedEmails.some(e => _groupEmail(e) === _groupEmail(m.email))) continue;
       if (!existingExtraNames.has(m.name)) {
         const ref = db.collection('lessons').doc();
         batch.set(ref, {
@@ -8072,6 +8102,7 @@ async function submitAttendance() {
     if (isAdmin) updatedG.adminApproved = true;
     if (_attendNewExpected.length > 0) {
       updatedG.studentEmails = expectedEmails;
+      updatedG.studentIds = expectedIds;
       updatedG.studentNames  = expectedNames;
       updatedG.count = expectedEmails.length;
     }
@@ -8167,18 +8198,7 @@ async function approveAttendance() {
   btn.disabled = true; btn.textContent = 'Подтверждение...';
 
   // Также собираем текущее состояние чекбоксов (admin мог изменить)
-  const expectedEmails = [...(g.studentEmails||[]), ..._attendNewExpected.map(s=>s.email)];
-  const expectedNames  = [...(g.studentNames ||[]), ..._attendNewExpected.map(s=>s.name)];
-  const attendedEmails = [], attendedNames = [];
-  document.querySelectorAll('#attend-expected-list .attend-row[data-attend-email]').forEach(row => {
-    const check = row.querySelector('.attend-check');
-    if (check?.classList.contains('on')) {
-      const email = row.dataset.attendEmail;
-      attendedEmails.push(email);
-      const idx = expectedEmails.indexOf(email);
-      attendedNames.push(idx >= 0 ? (expectedNames[idx] || email) : email);
-    }
-  });
+  const {expectedEmails, expectedNames, expectedIds, attendedEmails, attendedNames} = _readAttendance(g);
 
   // «Дополнительные» берём из полей формы — админ мог исправить имя, удалить или дописать
   const extraRawAll = [];
@@ -8195,8 +8215,8 @@ async function approveAttendance() {
   // не нужно вписывать их второй раз (на следующем занятии они уже в списке)
   const promoted = [];
   extraMatchedAll.forEach(m => {
-    if (m && m.found && m.email && !expectedEmails.includes(m.email)) {
-      expectedEmails.push(m.email); expectedNames.push(m.name || m.email);
+    if (m && m.found && m.email && !expectedEmails.some(e => _groupEmail(e) === _groupEmail(m.email))) {
+      expectedEmails.push(m.email); expectedIds.push(''); expectedNames.push(m.name || m.email);
       attendedEmails.push(m.email); attendedNames.push(m.name || m.email);
       promoted.push(m.name || m.email);
     }
@@ -8225,6 +8245,7 @@ async function approveAttendance() {
     };
     if (_attendNewExpected.length > 0 || promoted.length > 0) {
       updateData.studentEmails = expectedEmails;
+      updateData.studentIds = expectedIds;
       updateData.studentNames  = expectedNames;
       updateData.count = expectedEmails.length;
     }
@@ -8237,24 +8258,7 @@ async function approveAttendance() {
 
     // Обновляем balance-записи
     const indSnap = await db.collection('lessons').where('groupLessonId','==',groupId).get();
-    const existingByEmail = {};
-    indSnap.docs.forEach(doc => { if (doc.data().isGuestCharge) return; existingByEmail[doc.data().studentEmail] = doc; });   // гостевые записи не мешают учёту участников
-    for (const email of expectedEmails) {
-      const attended = attendedEmails.includes(email);
-      const s = students.find(x => x.email === email);
-      if (existingByEmail[email]) {
-        batch.update(existingByEmail[email].ref, { status: attended ? 'done' : 'absent', attended });
-      } else {
-        const ref = db.collection('lessons').doc();
-        batch.set(ref, {
-          trainerId: g.trainerId, trainerName: g.trainerName,
-          studentEmail: email, studentName: s?.name || email, studentId: s?.id || '',
-          _date: g._date, format: g.format, type: 'group', notes: g.notes || '',
-          status: attended ? 'done' : 'absent', attended, groupLessonId: groupId,
-          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-        });
-      }
-    }
+    _writeExpectedLessons(batch, indSnap, g, groupId, expectedEmails, attendedEmails);
 
     // Синхронизируем записи «вне списка» (isExtraAttendee) с правками админа:
     // удалённые/переименованные убираем, новые ненайденные создаём;
@@ -8298,6 +8302,7 @@ async function approveAttendance() {
       attendedEmails, attendedNames, mismatch: hasMismatch, mismatchNote: mismatchNote.join('; ') };
     if (_attendNewExpected.length > 0 || promoted.length > 0) {
       updatedG.studentEmails = expectedEmails;
+      updatedG.studentIds = expectedIds;
       updatedG.studentNames  = expectedNames;
       updatedG.count = expectedEmails.length;
     }
