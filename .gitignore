@@ -13,3 +13,12 @@ api/db-ca.crt
 
 # Сертификат: шрифт Panama — только вшитым в certificate.html, отдельным файлом в репозиторий не кладём
 certificate-src/*.ttf
+
+# Локальная установка Graphify, граф и кэш
+/.graphify-local/
+/graphify-out/
+
+# Локальные резервные копии
+*.dump
+*.dmg
+/backups/
